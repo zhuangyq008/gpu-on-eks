@@ -35,10 +35,11 @@
 
 ## 在 CloudShell 里使用
 
-交付包里要有预先编译好的 CDK（`infra/dist/`，不在 git 里）。直接 `git clone` 下来部署，会在第一个阶段报错。打包和上传的方法见 [04 §5.1](docs/04-architecture-and-operations.md#51-部署续跑更新)。
+两种方式都可以：上传交付包（带编译好的 CDK，装得更快），或者直接 `git clone`（首次运行时自动编译）。CloudShell 主目录空间不够时，工具会自动换到 `/tmp` 里运行 CDK。打包和上传的方法见 [04 §5.1](docs/04-architecture-and-operations.md#51-部署续跑更新)。
 
 ```bash
 cd gpu-on-eks
+./inferctl --version                  # 版本和提交号，反馈问题时请带上
 ./inferctl preflight                  # 只做环境检查（只读）
 ./inferctl deploy                     # 环境检查 + 4 个问题 + 确认 → 部署
 ./inferctl deploy --resume            # 断线或失败后，从中断的阶段继续

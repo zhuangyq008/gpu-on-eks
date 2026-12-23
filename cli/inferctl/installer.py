@@ -13,9 +13,9 @@ import os
 import re
 import time
 from dataclasses import dataclass, replace
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
-from . import compile_cache, observability
+from . import compile_cache, observability, workspace
 from .addons import (
     ADMISSION_POLICIES,
     KEDA_NAMESPACE,
@@ -78,16 +78,25 @@ Phase = Tuple[str, str, Callable[[InstallContext], None]]
 
 
 def _cdk_deps(ctx: InstallContext) -> None:
-    modules = os.path.join(ctx.infra_dir, "node_modules")
-    if not os.path.isdir(os.path.join(modules, "aws-cdk-lib")):
+    infra = ctx.infra_dir
+    if not workspace.deps_ready(infra):
+        # 交付包带编译好的 dist，只装运行依赖；git clone 的没有，要连编译工具一起装
+        production = ["--omit=dev"] if workspace.has_dist(infra) else []
         # --ignore-scripts：依赖的安装脚本会带着执行人的 AWS 凭证运行，CDK 不需要它们
         ctx.runner.run(
-            ["npm", "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=ctx.infra_dir
+            ["npm", "ci", *production, "--ignore-scripts", "--no-audit", "--no-fund"]
+            # --workspaces=false：npm 会向上级目录找 workspace root，工作目录在 /tmp 时上级谁都能写
+            + ["--workspaces=false", "--no-update-notifier", "--cache", workspace.npm_cache()],
+            cwd=infra,
         )
-    if os.path.isdir(os.path.join(modules, "typescript")):
-        ctx.runner.run(["npm", "run", "build"], cwd=ctx.infra_dir)  # 开发环境：每次重新编译
-    elif not os.path.isfile(os.path.join(ctx.infra_dir, "dist", "bin", "app.js")):
-        raise InstallError("cdk-deps", "交付包里缺少编译好的 infra/dist，请使用发布版的交付包")
+        workspace.mark_ready(infra)
+    if workspace.has_compiler(infra):
+        # 有编译工具就每次重新编译，保证和源码一致。不用 npm run：它会把各级上级目录的
+        # node_modules/.bin 放到 PATH 最前面，在共用主机的 /tmp 下等于让别人决定运行什么
+        tsc = os.path.join(infra, "node_modules", "typescript", "bin", "tsc")
+        ctx.runner.run(["node", tsc, "-p", "tsconfig.build.json"], cwd=infra)
+    if not workspace.has_dist(infra):
+        raise InstallError("cdk-deps", f"没有编译出 {infra}/dist，请把上面的输出发给交付团队")
 
 
 def _qualifier_args(ctx: InstallContext) -> List[str]:
@@ -843,6 +852,16 @@ def _save_state(path: str, state: Mapping[str, Any]) -> None:
     write_private(path, json.dumps(state, ensure_ascii=False, indent=2))
 
 
+# 要用到 CDK 的阶段。/tmp 里的依赖可能在断线后被清空，这些阶段没做完时 cdk-deps 不能跳过
+_CDK_PHASES = ("cdk-bootstrap", "cdk-deploy")
+
+
+def _can_skip(key: str, done: Set[str]) -> bool:
+    if key == "cdk-deps" and not done.issuperset(_CDK_PHASES):
+        return False
+    return key in done
+
+
 def run_install(ctx: InstallContext, resume: bool, phases: Sequence[Phase] = PHASES) -> Dict[str, Any]:
     """返回最终状态。resume=True 时跳过已完成的阶段；否则全部重新执行（用于更新）。"""
     state: Dict[str, Any] = load_state(ctx.paths.state) if resume else {"completed": []}
@@ -857,7 +876,7 @@ def run_install(ctx: InstallContext, resume: bool, phases: Sequence[Phase] = PHA
     done = set(state["completed"])
     for index, (key, title, action) in enumerate(phases, start=1):
         ctx.console.heading(f"[{index}/{len(phases)}] {title}")
-        if resume and key in done:
+        if resume and _can_skip(key, done):
             ctx.console.status("ok", "上次已完成，跳过")
             continue
         try:
@@ -865,7 +884,7 @@ def run_install(ctx: InstallContext, resume: bool, phases: Sequence[Phase] = PHA
         except CommandError as exc:
             raise InstallError(key, f"{exc}") from exc
         state = {
-            "completed": [*state["completed"], key],
+            "completed": [*(k for k in state["completed"] if k != key), key],
             "model": model,
             "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         }

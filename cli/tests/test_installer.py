@@ -10,6 +10,7 @@ from typing import Dict, List, Optional, Sequence
 
 import pytest
 
+from inferctl import workspace
 from inferctl.installer import (
     PHASES,
     InstallContext,
@@ -172,14 +173,15 @@ class FakeRunner:
 
 def _infra(tmp_path, with_modules=False, with_typescript=False, with_dist=True):
     infra = tmp_path / "infra"
-    infra.mkdir(exist_ok=True)
-    if with_modules:
-        (infra / "node_modules" / "aws-cdk-lib").mkdir(parents=True, exist_ok=True)
+    (infra / "node_modules").mkdir(parents=True, exist_ok=True)
+    (infra / "package-lock.json").write_text("{}", encoding="utf-8")
     if with_typescript:
         (infra / "node_modules" / "typescript").mkdir(parents=True, exist_ok=True)
     if with_dist:
         (infra / "dist" / "bin").mkdir(parents=True, exist_ok=True)
         (infra / "dist" / "bin" / "app.js").write_text("", encoding="utf-8")
+    if with_modules:
+        workspace.mark_ready(str(infra))
     return str(infra)
 
 
@@ -209,7 +211,7 @@ def test_full_install_runs_every_phase_in_order(tmp_path):
     state = run_install(ctx, resume=False)
     assert state["completed"] == [key for key, _, _ in PHASES]
     cmds = runner.commands()
-    assert cmds[0] == "npm ci --omit=dev --ignore-scripts --no-audit --no-fund"
+    assert cmds[0].startswith("npm ci --omit=dev --ignore-scripts --no-audit --no-fund")
     bootstrap = runner.calls[1]["args"]
     assert bootstrap[1:3] == ["bootstrap", "aws://123456789012/ap-southeast-5"]
     # cdk 在 infra/ 下会先执行 app，app 必须拿到部署配置（真实部署时踩到过）
@@ -266,16 +268,44 @@ def test_bootstrapped_account_skips_bootstrap_and_dev_env_rebuilds(tmp_path):
     infra = _infra(tmp_path, with_modules=True, with_typescript=True)
     ctx, out = _ctx(tmp_path, runner, infra=infra, bootstrapped=True)
     run_install(ctx, resume=False)
-    assert runner.commands()[0] == "npm run build"
+    assert runner.calls[0]["args"][0] == "node" and "tsc -p" in runner.commands()[0]
     assert not any(c["args"][1:2] == ["bootstrap"] for c in runner.calls)
     assert "CDK 已经 bootstrap，跳过" in out.getvalue()
 
 
-def test_customer_package_without_dist_fails_clearly(tmp_path):
-    infra = _infra(tmp_path, with_modules=True, with_dist=False)
-    ctx, _ = _ctx(tmp_path, FakeRunner(), infra=infra)
-    with pytest.raises(InstallError, match="缺少编译好的 infra/dist"):
+def test_git_clone_without_dist_installs_the_compiler_and_builds(tmp_path):
+    infra = _infra(tmp_path, with_dist=False)
+
+    class Npm(FakeRunner):
+        def run(self, args, **kwargs):
+            if args[:2] == ["npm", "ci"]:
+                os.makedirs(os.path.join(infra, "node_modules", "typescript"))
+            if args[0] == "node":
+                _infra(tmp_path)  # 编译产出 dist
+            return super().run(args, **kwargs)
+
+    runner = Npm()
+    run_install(_ctx(tmp_path, runner, infra=infra)[0], resume=False)
+    commands = runner.commands()
+    assert commands[0].startswith("npm ci --ignore-scripts") and "--workspaces=false" in commands[0]
+    assert commands[1].startswith("node ") and "tsc -p" in commands[1]
+
+
+def test_build_without_output_fails_clearly(tmp_path):
+    ctx, _ = _ctx(tmp_path, FakeRunner(), infra=_infra(tmp_path, with_dist=False))
+    with pytest.raises(InstallError, match="没有编译出"):
         run_install(ctx, resume=False)
+
+
+def test_resume_reinstalls_deps_that_were_wiped_before_cdk_deploy(tmp_path):
+    """依赖在 /tmp：断线重连后可能被清空，不能因为 cdk-deps 记过「完成」就跳过。"""
+    with pytest.raises(InstallError):
+        run_install(_ctx(tmp_path, FakeRunner(fail_on="cdk deploy"))[0], resume=False)
+    os.unlink(tmp_path / "infra" / "node_modules" / workspace.MARKER)
+    runner = FakeRunner()
+    state = run_install(_ctx(tmp_path, runner)[0], resume=True)
+    assert runner.commands()[0].startswith("npm ci")
+    assert state["completed"].count("cdk-deps") == 1
 
 
 def test_failure_records_progress_and_resume_continues(tmp_path):

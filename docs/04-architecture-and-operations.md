@@ -325,7 +325,10 @@ flowchart LR
 
 ### 5.1 部署、续跑、更新
 
-**准备交付包**：交付包里要有预先编译好的 CDK（`infra/dist/`）。这个目录不在 git 里，直接 `git clone` 下来部署会在第一个阶段报错「缺少编译好的 infra/dist」。在一台装了 Node.js 和 GNU tar 的开发机上打包（先提交所有改动：`git archive` 打包的是已提交的内容，`infra/dist` 却是从工作区编译的，两者要一致）：
+**获取工具**：下面两种方式都可以。
+
+- **`git clone`**：直接运行就行。首次运行会自动装编译工具并编译 CDK，依赖约 300 MB。
+- **交付包**：带编译好的 CDK，依赖约 215 MB，不需要访问 git 仓库。在一台装了 Node.js 和 GNU tar 的开发机上打包（先提交所有改动：`git archive` 打包的是已提交的内容，`infra/dist` 却是从工作区编译的，两者要一致）：
 
 ```bash
 cd gpu-on-eks/infra && npm ci && npm run build && cd ..
@@ -347,6 +350,8 @@ cd gpu-on-eks
 export KUBECONFIG=~/.inferctl/qwen-vl/kubeconfig
 ```
 
+- **磁盘空间**：CloudShell 的主目录只有 1 GB。`inferctl` 自己的文件（kubectl、helm、chart、配置）约占 110 MB，放在 `~/.inferctl/`。放代码的磁盘不足 500 MB 时，CDK 自动改在 `/tmp/inferctl-<uid>/` 里运行；断线后 `/tmp` 被清空也没关系，`--resume` 会自动补装。主目录不足 200 MB 时会在开始前报错，可以先删 `~/.npm`。多人共用的跳板机请设 `export TMPDIR=<自己的目录>`，不要用公共的 `/tmp`。
+- **看版本**：`./inferctl --version` 会显示提交号，反馈问题时请带上。
 - CloudShell 空闲 20~30 分钟会断开，但 CloudFormation 会在服务端继续执行。重新打开后运行 `--resume` 即可。
 - **已经部署过的，只用 `--resume` 或 `--update`**。对已有部署再次运行不带这两个参数的 `deploy`（包括 `--yes`），inferctl 会直接拒绝：重新提问会覆盖保存的 `config.json`。只想看看新的配置，可以用 `--plan --output <另一个路径>`。
 - **备份 `~/.inferctl/qwen-vl/config.json`**：这是更新和续跑用的唯一一份配置。CloudShell 的 home 目录虽然会保留，但只有 1 GB、只属于当前用户，而且 **120 天没有使用 CloudShell 就会被清除**。

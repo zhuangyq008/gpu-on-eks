@@ -10,7 +10,7 @@ import traceback
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence
 
-from . import __version__
+from . import build_info
 from .advanced import C_SLA_RANGE, ConfigError, load_advanced, validate
 from .autoscaling import scaled_objects
 from .catalog import MAX_GPU_REPLICAS
@@ -29,6 +29,7 @@ from .render import show_preflight, summary_lines
 from .store import save_config
 from .toolchain import ToolError
 from .versions import VersionsError, load_versions
+from .workspace import WorkspaceError, choose_infra_dir
 
 EXIT_OK = 0
 EXIT_PREFLIGHT_FAILED = 1
@@ -74,6 +75,10 @@ def _default_install(request: InstallRequest) -> None:  # pragma: no cover — �
     missing = missing_commands()
     if missing:
         raise ToolError(f"缺少命令：{', '.join(missing)}（CloudShell 自带；在跳板机上运行时需要先安装）")
+    request.console.status("info", f"inferctl {build_info.describe()}")
+    infra_dir = choose_infra_dir(
+        INFRA_DIR, os.path.expanduser("~"), lambda text: request.console.status("info", text)
+    )
     versions = load_versions()
     request.console.status("info", "准备 kubectl / helm（锁定版本，校验 sha256）")
     tools = ensure_tools(versions, bin_dir(), detect_arch())
@@ -89,7 +94,7 @@ def _default_install(request: InstallRequest) -> None:  # pragma: no cover — �
         tools=tools,
         runner=SubprocessRunner(env, extra_path=[bin_dir()]),
         console=request.console,
-        infra_dir=INFRA_DIR,
+        infra_dir=infra_dir,
         cdk_bootstrapped=request.cdk_bootstrapped,
     )
     run_install(ctx, resume=request.resume)
@@ -97,7 +102,7 @@ def _default_install(request: InstallRequest) -> None:  # pragma: no cover — �
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="inferctl", description="Qwen-VL on EKS 部署工具")
-    parser.add_argument("--version", action="version", version=f"inferctl {__version__}")
+    parser.add_argument("--version", action="version", version=f"inferctl {build_info.describe()}")
     parser.add_argument("--debug", action="store_true", help="出错时打印完整的调用栈")
     sub = parser.add_subparsers(dest="command")
     for name, help_text in (
@@ -167,7 +172,7 @@ def main(
     except GatewayError as exc:
         con.status("fail", str(exc))
         return EXIT_AWS_ERROR
-    except (InstallError, ToolError) as exc:
+    except (InstallError, ToolError, WorkspaceError) as exc:
         return _install_failed(con, exc, args.name)
     except Aborted as exc:
         con.line()

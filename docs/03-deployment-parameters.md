@@ -11,7 +11,7 @@
 |---|---|
 | 交付形态 | 客户在自己账号的 CloudShell（或跳板机）里运行 `./inferctl deploy` |
 | 执行位置 | **在执行 inferctl 的客户端上执行**（2026-11-03 确认）：AWS 资源由 CloudFormation 在服务端创建；Helm chart 和 K8s 资源由本机的 helm/kubectl 安装。不使用 CodeBuild |
-| IaC | CDK TypeScript → CloudFormation（状态在服务端）。TypeScript 在发布交付包时预先编译，客户端只装运行依赖（实测 215 MB） |
+| IaC | CDK TypeScript → CloudFormation（状态在服务端）。交付包带预先编译好的 TypeScript，客户端只装运行依赖（实测 215 MB）；直接 git clone 时自动编译（约 300 MB） |
 | 客户要回答的 | **4 个问题**：网络、访问方式、副本数、可选能力。其余参数自动探测或使用默认值 |
 | 目标 region | **ap-southeast-5（马来西亚）**；工具本身不绑定 region，使用 CloudShell 所在的 region |
 | AZ | **固定 2 个**，部署时按 GPU 机型在哪些 AZ 提供自动选择（§4）。马来西亚实测结果：apse5-az1 + apse5-az2 |
@@ -42,7 +42,7 @@
   ② 4 个问题 + 确认页 → 配置保存到 ~/.inferctl/<name>/config.json
   ③ 首次需要时征得同意，执行 cdk bootstrap
   ④ 分阶段安装（进度记在 ~/.inferctl/<name>/state.json）：
-     cdk-deps      安装 CDK 运行依赖（npm ci --omit=dev）
+     cdk-deps      安装 CDK 依赖（npm ci），没有编译好的 dist 时先编译；磁盘不够时在 /tmp 里进行
      cdk-bootstrap 只有首次需要
      cdk-deploy    CloudFormation：网络栈 + EKS 栈（集群、系统节点组、核心 add-on、Karpenter IAM）
                    + 推理服务栈（模型桶、vLLM 和同步 Job 的 Pod Identity 角色）
@@ -95,7 +95,7 @@
 |---|---|---|
 | kubectl v1.36.6、helm v3.22.1 | 官方下载地址，放到 `~/.inferctl/bin/`（按版本命名，多个部署共用） | sha256 写在 `versions.json` 里（发布时确定），不从下载源现取，下载源被篡改也能发现 |
 | Helm chart：Karpenter 1.15.1（`oci://public.ecr.aws/karpenter`）、kube-prometheus-stack 92.17.1、KEDA 2.21.0（官方 https 仓库） | 各自的官方仓库 | 先 `helm pull`，按 `versions.json` 里的 sha256 校验 chart 包，再从本地文件安装（tag 可以被重新推送）；pull 时使用隔离的 registry 配置，避免本机残留的过期 public.ecr.aws 登录导致 403（实测遇到） |
-| CDK | 交付包里的 `infra/`（预编译的 `dist/` + `package-lock.json`） | `npm ci --ignore-scripts` 按 lock 文件安装（依赖的安装脚本会带着执行人的凭证运行，CDK 不需要） |
+| CDK | 交付包里的 `infra/`（预编译的 `dist/` + `package-lock.json`）；`git clone` 的没有 `dist/`，首次运行时自动编译 | `npm ci --ignore-scripts` 按 lock 文件安装（依赖的安装脚本会带着执行人的凭证运行，CDK 不需要） |
 
 所有锁定版本都在仓库根目录的 `versions.json`，Python 和 CDK 共用。
 
