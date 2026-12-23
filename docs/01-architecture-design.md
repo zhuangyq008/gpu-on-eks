@@ -204,7 +204,7 @@ KV 估算：10 层 × 2(K/V) × 2 heads × 256 × 2 B ≈ 20 KB/token；linear a
 - 拿不到 GPU 时，冷启动就是无穷大。对策：
   - 基线副本用 **ODCR（On-Demand Capacity Reservation）**，Karpenter 通过 `capacityReservationSelectorTerms` 优先使用（capacity-type `reserved`）。
   - NodePool 设置多机型、多 AZ：g7e 的 NodePool `weight: 100`，g6e 的 `weight: 50`，ICE 时自动回退。
-  - G 系列 Spot 配额只有 **64 vCPU**（实测），PoC 不依赖 Spot；生产如需 Spot 承接突发，要先提配额，并接受 2 min 中断通知 ≈ 一次冷启动的时间。
+  - G 系列 Spot 配额只有 **64 vCPU**（实测），默认不用 Spot（可以用 `capacity.gpu_spot` 打开，04 §4.2）；生产如需 Spot 承接突发，要先提配额，并接受 2 min 中断通知 ≈ 一次冷启动的时间。
 
 ---
 

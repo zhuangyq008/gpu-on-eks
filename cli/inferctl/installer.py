@@ -32,7 +32,7 @@ from .addons import (
 )
 from .autoscaling import pod_monitor, scaled_objects
 from .console import Console
-from .manifests import NEAR_GPU_POOL, render
+from .manifests import NEAR_GPU_POOL, SPOT_FALLBACK, SPOT_OFF, render, spot_pool_name
 from .model_source import S3, UPLOAD, split_s3_uri, with_model
 from .paths import DeploymentPaths, write_private
 from .placement import preferred_zone
@@ -417,15 +417,80 @@ FIELD_MANAGER = "inferctl"
 REPLICAS_MANAGER = "inferctl-replicas"
 
 
-def _apply(ctx: InstallContext, manifests: Sequence[Mapping[str, Any]], manager: str = FIELD_MANAGER) -> None:
+def _apply(
+    ctx: InstallContext,
+    manifests: Sequence[Mapping[str, Any]],
+    manager: str = FIELD_MANAGER,
+    force: bool = False,
+) -> None:
+    """force：字段被人手工改过时，以部署配置为准（默认是报冲突）。"""
     payload = json.dumps({"apiVersion": "v1", "kind": "List", "items": list(manifests)})
     ctx.runner.run(
-        _kubectl(ctx, "apply", "--server-side", "--field-manager", manager, "-f", "-"), input_text=payload
+        _kubectl(ctx, "apply", "--server-side", *(["--force-conflicts"] if force else []))
+        + ["--field-manager", manager, "-f", "-"],
+        input_text=payload,
     )
 
 
+def _warn_manual_edits(ctx: InstallContext, manifests: Sequence[Mapping[str, Any]]) -> None:
+    """节点池以部署配置为准，手工修改会被覆盖。例如有人为了停 GPU 把上限改成 0，更新后会恢复并重新计费：先说清楚。"""
+    payload = json.dumps({"apiVersion": "v1", "kind": "List", "items": list(manifests)})
+    command = ["apply", "--server-side", "--dry-run=server", "--field-manager", FIELD_MANAGER, "-f", "-"]
+    try:
+        ctx.runner.run(_kubectl(ctx, *command), input_text=payload, capture=True)
+    except CommandError as exc:
+        if "conflict" not in exc.output:
+            return  # 其他错误由后面真正的 apply 报出来
+        ctx.console.status("warn", "节点池有手工修改，会按部署配置覆盖。要保留的话，请改 config.json：")
+        for line in exc.output.splitlines():
+            if "conflict with" in line or line.startswith("- "):
+                ctx.console.line(f"      {line.strip()[:200]}")
+
+
+def _ensure_spot_role(ctx: InstallContext) -> None:
+    """账号第一次用 Spot 时要有这个服务关联角色，Karpenter 自己没有权限创建。"""
+    try:
+        ctx.runner.run(
+            ["aws", "iam", "get-role", "--role-name", "AWSServiceRoleForEC2Spot", "--output", "json"],
+            capture=True,
+        )
+    except CommandError as exc:
+        if "NoSuchEntity" not in exc.output:
+            ctx.console.status(
+                "warn", f"查不到 Spot 服务关联角色是否存在（{_reason(exc)}），没有它就开不出 Spot"
+            )
+            return
+        try:
+            ctx.runner.run(
+                ["aws", "iam", "create-service-linked-role", "--aws-service-name", "spot.amazonaws.com"],
+                capture=True,
+            )
+        except CommandError as denied:
+            raise InstallError(
+                "nodepools",
+                f"创建 Spot 服务关联角色失败（需要 iam:CreateServiceLinkedRole）：{_reason(denied)}",
+            ) from denied
+        ctx.console.status("ok", "已创建 Spot 服务关联角色 AWSServiceRoleForEC2Spot")
+
+
+def _spot_pools(ctx: InstallContext) -> None:
+    spot = ctx.config["advanced"]["capacity"]["gpu_spot"]
+    if spot != SPOT_OFF:
+        ctx.console.status("warn", "GPU 会使用 Spot：随时可能被收回，只提前 2 分钟通知")
+    if spot != SPOT_FALLBACK:
+        # 以前启用过、现在关掉：删掉 Spot 节点池，上面的副本会重新调度
+        names = [spot_pool_name(p["name"]) for p in ctx.config["gpu"]["profiles"]]
+        ctx.runner.run(_kubectl(ctx, "delete", "nodepool", *names, "--ignore-not-found"), capture=True)
+
+
 def _nodepools(ctx: InstallContext) -> None:
-    _apply(ctx, render(ctx.config, eks_outputs(ctx), ctx.versions["bottlerocket"]))
+    advanced = ctx.config["advanced"]
+    if advanced["capacity"]["gpu_spot"] != SPOT_OFF or "spot" in advanced["general_nodes"]["capacity_types"]:
+        _ensure_spot_role(ctx)
+    manifests = render(ctx.config, eks_outputs(ctx), ctx.versions["bottlerocket"])
+    _warn_manual_edits(ctx, manifests)
+    _apply(ctx, manifests, force=True)
+    _spot_pools(ctx)
     zone = preferred_zone(ctx.config)
     if zone:
         ctx.console.status("info", f"应用和 GPU 优先放在同一个 AZ：{zone}（没有容量时会用另一个 AZ）")
@@ -708,6 +773,10 @@ def _wait_for_serving(ctx: InstallContext, ns: str) -> List[Mapping[str, Any]]:
     )
     ctx.console.line(f"      查看原因：kubectl -n {ns} get events --sort-by=.lastTimestamp | tail")
     ctx.console.line(f"      查看扩缩容：kubectl -n {ns} get scaledobject,hpa")
+    if ctx.config["advanced"]["capacity"]["gpu_spot"] == SPOT_OFF:
+        ctx.console.line(
+            "      能接受中断（例如测试）的话，可以允许使用 Spot：capacity.gpu_spot，见 docs/04 §4.2"
+        )
     return []
 
 

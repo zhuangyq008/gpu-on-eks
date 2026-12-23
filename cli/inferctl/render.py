@@ -31,7 +31,7 @@ def summary_lines(config: DeploymentConfig, report: PreflightReport, model: Mapp
         *_endpoint_lines(config),
         f"  模型          {describe(model)}",
         f"  API 访问      {_access_text(config)}",
-        f"  GPU 副本      {a.capacity.min_replicas} ~ {a.capacity.max_replicas}（按优先级回退）",
+        f"  GPU 副本      {a.capacity.min_replicas} ~ {a.capacity.max_replicas}（按优先级回退）{_spot_text(config)}",
         *_gpu_lines(config),
         f"  系统节点      2 × {config.system_instance_type}",
         (
@@ -51,6 +51,13 @@ def summary_lines(config: DeploymentConfig, report: PreflightReport, model: Mapp
 def _planned(chosen: bool) -> str:
     """还没有实现的能力：不能显示成「启用」，免得客户以为部署完就能用。"""
     return "已选择（只保存选择，功能还没有实现）" if chosen else "不启用"
+
+
+def _spot_text(config: DeploymentConfig) -> str:
+    return {
+        "fallback": "，按需没货时用 Spot（可能被收回）",
+        "prefer": "，⚠ 优先用 Spot（可能被收回）",
+    }.get(config.advanced["capacity"]["gpu_spot"], "")
 
 
 def _affinity_text(config: DeploymentConfig) -> str:

@@ -71,7 +71,7 @@ def test_turning_it_off_removes_the_extra_pool(tmp_path):
     on, off = FakeRunner(), FakeRunner()
     run_install(_ctx(tmp_path, on, config=_config("prefer-gpu-az"))[0], resume=False)
     assert "general-near-gpu" in [p["metadata"]["name"] for p in _applied(on, "NodePool")]
-    assert not any("delete nodepool" in c for c in on.commands())
+    assert not any("delete nodepool general-near-gpu" in c for c in on.commands())
     run_install(_ctx(tmp_path, off, config=_config("spread"))[0], resume=False)
     assert any("delete nodepool general-near-gpu --ignore-not-found" in c for c in off.commands())
 

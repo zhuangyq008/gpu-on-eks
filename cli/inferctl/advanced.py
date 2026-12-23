@@ -35,7 +35,8 @@ DEFAULTS: Mapping[str, Mapping[str, Any]] = {
         "warm_node_minutes": 10,
         "schedule": None,
     },
-    "capacity": {"extra_fallback_types": []},
+    # gpu_spot：off = 只用按需；fallback = 按需没货时才用 Spot；prefer = 优先 Spot（manifests.py）
+    "capacity": {"extra_fallback_types": [], "gpu_spot": "off"},
     "general_nodes": {
         "arch": ["amd64"],
         "capacity_types": ["on-demand"],
@@ -86,6 +87,7 @@ _ENUMS: Mapping[Path, frozenset] = {
     ("general_nodes", "capacity_types"): frozenset({"on-demand", "spot"}),
     ("network", "eks_endpoint"): frozenset({"public-and-private", "private"}),
     ("network", "nat_gateways"): frozenset({1, 2}),
+    ("capacity", "gpu_spot"): frozenset({"off", "fallback", "prefer"}),
     ("network", "az_affinity"): frozenset({"spread", "prefer-gpu-az"}),
     ("observability", "amp"): frozenset({"auto", "on", "off"}),
     ("network", "interface_endpoints"): frozenset({"auto", "on", "off"}),
@@ -265,11 +267,24 @@ def _validate_range(here: Path, dotted: str, value: Any) -> None:
         raise ConfigError(f"{dotted} 应该在 {bounds[0]}~{bounds[1]} 之间，实际是 {value}")
 
 
+def _restore_on_off(values: Mapping[str, Any], path: Path = ()) -> Dict[str, Any]:
+    """YAML 1.1 把不带引号的 on / off 读成 true / false：这些字段的合法值就是 on / off，换回来。"""
+    result: Dict[str, Any] = {}
+    for key, value in values.items():
+        here = path + (key,)
+        word = {True: "on", False: "off"}.get(value) if isinstance(value, bool) else None
+        if isinstance(value, Mapping):
+            result[key] = _restore_on_off(value, here)
+        else:
+            result[key] = word if word in _ENUMS.get(here, ()) else value
+    return result
+
+
 def load_advanced(path: Optional[str]) -> Dict[str, Any]:
     """读取 config.yaml 并和默认值合并。不传路径时直接返回默认值。"""
     if not path:
         return deep_merge(DEFAULTS, {})
-    override = _read_yaml(path)
+    override = _restore_on_off(_read_yaml(path))
     validate(override)
     return deep_merge(DEFAULTS, override)
 

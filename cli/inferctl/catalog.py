@@ -111,6 +111,7 @@ SYSTEM_NODE_COUNT = 2
 SYSTEM_NODE_VCPUS = 2
 
 GPU_QUOTA_CODE = "L-DB2E81BA"  # Running On-Demand G and VT instances
+GPU_SPOT_QUOTA_CODE = "L-3819A6DF"  # All G and VT Spot Instance Requests
 STANDARD_QUOTA_CODE = "L-1216C47A"  # Running On-Demand Standard (A, C, D, H, I, M, R, T, Z)
 GPU_FAMILY_PREFIXES: Tuple[str, ...] = ("g", "vt")
 STANDARD_FAMILY_PREFIXES: Tuple[str, ...] = ("a", "c", "d", "h", "i", "m", "r", "t", "z")

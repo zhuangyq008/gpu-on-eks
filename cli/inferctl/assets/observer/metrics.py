@@ -28,7 +28,7 @@ COLDSTART_METRICS = ("ColdStartSeconds", "ColdStartStuck")
 def prometheus_queries(namespace, profiles):
     """名字 → (PromQL, 单位)。延迟用最近 5 分钟的分布。"""
     ns = f'namespace="{namespace}"'
-    pools = "|".join(f"gpu-{p}" for p in profiles)
+    pools = "|".join(f"gpu-{p}(-spot)?" for p in profiles)
 
     def quantile(q, name):
         return f"histogram_quantile({q}, sum by (le) (rate(vllm:{name}_bucket{{{ns}}}[5m])))"

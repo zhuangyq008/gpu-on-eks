@@ -16,6 +16,7 @@ from .capacity import (
 from .catalog import (
     BEDROCK_OVERFLOW_MODEL_ID,
     GPU_QUOTA_CODE,
+    GPU_SPOT_QUOTA_CODE,
     PROFILES,
     STANDARD_QUOTA_CODE,
     SYSTEM_INSTANCE_CANDIDATES,
@@ -99,6 +100,7 @@ def run_preflight(gw: AwsGateway, name: str, advanced: Mapping[str, Any]) -> Pre
         + c_gpu
         + c_system
         + _standard_quota(gw, advanced)
+        + _spot_quota(gw, selection, advanced)
         + c_prices
         + _odcr(gw, selection)
         + c_obs
@@ -255,6 +257,22 @@ def _standard_quota(gw: AwsGateway, advanced: Mapping[str, Any]) -> Checks:
         )
         return (Check(WARN, title, detail),)
     return (Check(OK, title, f"标准实例配额剩余 {available:.0f} vCPU"),)
+
+
+def _spot_quota(gw: AwsGateway, selection: Optional[AzSelection], advanced: Mapping[str, Any]) -> Checks:
+    """Spot 有单独的配额，默认很小。没有启用 Spot 时不检查。"""
+    if selection is None or advanced["capacity"]["gpu_spot"] == "off":
+        return ()
+    limit = gw.quota("ec2", GPU_SPOT_QUOTA_CODE)
+    if limit is None:
+        return (Check(WARN, "无法读取 G/VT Spot 配额"),)
+    primary = selection.primary.profile
+    count = max_replicas_by_quota(primary, limit)
+    title = f"G/VT Spot 配额 {limit:.0f} vCPU → 最多 {count} 个 Spot 副本（按 {primary.instance_type} 计算）"
+    if count >= DEFAULT_MIN_REPLICAS:
+        return (Check(OK, title),)
+    command = quota_increase_command(GPU_SPOT_QUOTA_CODE, primary.vcpus_for(DEFAULT_MAX_REPLICAS))
+    return (Check(WARN, title, "需要时可以申请提额：" + command),)
 
 
 def _prices(

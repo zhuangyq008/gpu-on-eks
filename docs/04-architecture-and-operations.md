@@ -210,6 +210,20 @@ flowchart LR
 | g7e-1gpu（主力） | g7e.2xlarge / g7e.4xlarge | 1 | 1 | 100 | apse5-az2 | 按需 |
 | g6-tp2（回退） | g6.12xlarge（4×L4） | 2（TP=2） | 2 | 10 | apse5-az1、apse5-az2 | 按需 |
 
+**Spot**（`advanced.capacity.gpu_spot`，默认 `off`）
+
+| 值 | 行为 | 适合 |
+|---|---|---|
+| `off` | 只用按需 | 生产 |
+| `fallback` | 按需优先。按需没货时，**同一个机型马上改用 Spot**，不用等 3 分钟再换机型 | 测试；容量紧张、能接受偶尔中断的场景 |
+| `prefer` | 优先用 Spot，没有再用按需 | 只适合测试、能重试的离线任务 |
+
+- **Spot 随时可能被收回，只提前 2 分钟通知**。新副本冷启动要 4 分钟左右，只有 1 个副本时服务会中断；正在处理的请求如果超过 2 分钟也会失败。
+- **Spot 也可能没货**，而且有单独的配额（G/VT Spot，Service Quotas `L-3819A6DF`），默认很小。启用后环境检查会检查这个配额。想先看容量，可以用 `aws ec2 get-spot-placement-scores` 查各 AZ 的评分（1~10，只是参考）。
+- 第一次启用时，会在账号里创建服务关联角色 `AWSServiceRoleForEC2Spot`（需要 `iam:CreateServiceLinkedRole` 权限）。它是账号级的，删除部署后仍会保留。
+- `fallback` 会给每个机型多建一个节点池 `gpu-<profile>-spot`，两个池各有一份 GPU 上限，合计是平时的 2 倍。副本数仍然不超过 maxReplicas，多出来的节点只会短暂出现。按需恢复有货后，已经在 Spot 上的副本不会自动换回来。
+- 改了以后运行 `--update` 生效，正在运行的按需副本不受影响。从 `fallback` / `prefer` 改回 `off` 时，Spot 上的副本会被替换。
+
 > **容量预留（ODCR）**：NodePool 的容量类型里允许了 `reserved`，但 EC2NodeClass 还没有配置容量预留选择器（`capacityReservationSelectorTerms`），**所以 Karpenter 目前不会主动指定或优先使用 ODCR**。open 类型的 ODCR 能不能被 EC2 自动套用，没有验证。购买 ODCR 之前请先确认这项支持已经上线（计划中）。
 
 - GPU 节点的容器镜像和 Pod 临时存储（emptyDir）都在本地 NVMe 实例存储上，由 Nitro 硬件加密，**不受客户 CMK 约束**；EBS 数据盘仍按配置加密。有「落盘数据都要用 CMK」合规要求的客户，需要评估这一点。
@@ -285,6 +299,7 @@ flowchart LR
 | 单副本 SLA 并发 | `advanced.scaling.c_sla.<profile>` | 占位值 | **压测后必填**，例如 `{"g7e-1gpu": 40}`。目前只有主力 profile 的值会用来算阈值（§4.4） |
 | 排队阈值 | `advanced.scaling.waiting_threshold` | 4 | 每副本平均排队数：目标副本数 = ⌈1 分钟内最大排队数 ÷ 阈值⌉ |
 | 保温时长 | `advanced.scaling.warm_node_minutes` | 10 | 空闲 GPU 节点保留多久 |
+| GPU 用不用 Spot | `advanced.capacity.gpu_spot` | `off` | 见 §4.2 |
 | 模型和权重来源 | `advanced.model` | Hugging Face 上的默认模型 | 见 §5.9。改了会滚动重启 vLLM |
 | 推理参数 | `advanced.serving.max_model_len` / `max_num_seqs` / `max_images_per_request` / `gpu_memory_utilization` | 32768 / 128 / 4 / 0.92 | 前三项和 profile 的上限取较小者。改了会滚动重启 vLLM（§1.3 的中断说明），编译缓存的 key 也会变 |
 
@@ -481,6 +496,7 @@ aws cloudformation describe-stacks --region $REGION \
 ### 5.7 升级交付包的注意事项
 
 新版本的交付包通过 `./inferctl deploy --update` 升级：
+- **手工改过的节点池会被恢复**：`--update` 以 `config.json` 为准，覆盖前会列出被改过的字段。要长期保留的修改请写进 `config.json`。
 - **新功能不会自动打开**：可观测性（§6.1）在旧部署上默认关闭，把 `advanced.observability.enabled` 改成 `true` 再更新。同 AZ 放置（§4.9）和模型来源（§5.9）保持原来的行为。
 - **不能升级用旧工具 `qwenctl` 部署的集群**（2026-12-23 改名之前的内部测试版本）：节点标签、命名空间、日志组和本地目录的名字都变了，强行更新会替换节点、重启 vLLM，并删掉旧日志组。`inferctl` 找不到自己保存的配置时会拒绝更新。这类集群继续用旧版本的工具管理，或者重新部署。
 - **GPU profile 的参数不会自动更新**：保存的配置里已有的 profile 参数（`cSla`、`servingLimits`、`podCpu` / `podMemory` 等）会原样保留，新版机型目录里的新值只用来补齐缺失的字段。要用新值，请对照新版的 `cli/inferctl/catalog.py` 手动修改 `config.json`。
@@ -956,7 +972,7 @@ kubectl describe node <节点名> | sed -n '/Conditions/,/Addresses/p'
 | EKS 集群 | `<name>` |
 | 推理命名空间 / Service | `qwen-vl` / `qwen-vl:8000` |
 | vLLM Deployment / ScaledObject | `vllm-<profile>` |
-| GPU NodePool | `gpu-<profile>`；通用节点池 `general`、`general-near-gpu`（同 AZ 模式） |
+| GPU NodePool | `gpu-<profile>`，启用 Spot 回退时还有 `gpu-<profile>-spot`；通用节点池 `general`、`general-near-gpu`（同 AZ 模式） |
 | 可观测性 | 命名空间 `inferctl-observability`；日志组 `/inferctl/<name>/{app,platform,events,coldstart}`；面板 `<name>-<region>-inference`；告警 `<name>-<告警名>`；指标命名空间 `Inferctl` |
 | S3 前缀 | 权重 `models/<模型>/<revision 前 12 位>/`；编译缓存 `compile-cache/<profile>/<key>/` |
 | 本地目录 | `~/.inferctl/<name>/`；工具在 `~/.inferctl/bin/` |

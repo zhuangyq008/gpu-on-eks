@@ -241,7 +241,7 @@ def test_prometheus_down_is_reported_and_missing_series_are_skipped():
     assert ("PrometheusUp", 1, "Count", {}) in result and len(result) == 2
     result, _ = metrics.collect_prometheus(FakePrometheus(error=OSError("refused")), queries, lambda m: None)
     assert result == [("PrometheusUp", 0, "Count", {})]
-    assert 'nodepool=~"gpu-g7e-1gpu|gpu-g6-tp2"' in queries["GpuCostPerHour"][0]
+    assert 'nodepool=~"gpu-g7e-1gpu(-spot)?|gpu-g6-tp2(-spot)?"' in queries["GpuCostPerHour"][0]
 
 
 class FakeKube:

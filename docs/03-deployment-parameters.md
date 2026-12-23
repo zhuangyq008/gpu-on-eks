@@ -189,6 +189,7 @@ scaling:
   schedule: null                     # 定时预扩容（未生效）。例：{timezone: Europe/Berlin, start: "0 8 * * 1-5", end: "0 18 * * 1-5", replicas: 4}
 capacity:
   extra_fallback_types: []           # 例：[p5.4xlarge]，作为 ICE 时的第三档回退（未生效）
+  gpu_spot: off                      # GPU 用不用 Spot：off / fallback（按需没货时用）/ prefer（优先用），见 04 §4.2
 general_nodes:                       # 通用 CPU 节点池（客户的非 GPU 业务）
   arch: [amd64]                      # 确认业务镜像支持 arm64 后可以加上 arm64（Graviton 更便宜）
   capacity_types: [on-demand]        # 业务能容忍中断时可以加上 spot

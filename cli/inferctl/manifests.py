@@ -88,7 +88,9 @@ def render(config: Mapping[str, Any], outputs: Mapping[str, str], bottlerocket: 
     ]
     warm = config["advanced"]["scaling"]["warm_node_minutes"]
     max_replicas = config["gpu"]["maxReplicas"]
-    manifests.extend(_gpu_nodepool(p, max_replicas, warm) for p in config["gpu"]["profiles"])
+    spot = config["advanced"]["capacity"]["gpu_spot"]
+    for profile in config["gpu"]["profiles"]:
+        manifests.extend(_gpu_nodepools(profile, max_replicas, warm, spot))
     return manifests
 
 
@@ -163,7 +165,37 @@ def _general_nodepool(general: Mapping[str, Any], zone_ids: Sequence[str]) -> Ma
     }
 
 
-def _gpu_nodepool(profile: Mapping[str, Any], max_replicas: int, warm_minutes: int) -> Manifest:
+SPOT_OFF, SPOT_FALLBACK, SPOT_PREFER = "off", "fallback", "prefer"
+ON_DEMAND = ("reserved", "on-demand")
+
+
+def spot_pool_name(profile: str) -> str:
+    return f"gpu-{profile}-spot"
+
+
+def _gpu_nodepools(
+    profile: Mapping[str, Any], max_replicas: int, warm_minutes: int, spot: str
+) -> List[Manifest]:
+    """同一个池里允许多种容量类型时，Karpenter 总是先选 Spot。所以「按需优先」要拆成两个池，用权重排先后：
+    按需没货时，同一个机型马上改用 Spot，不用等 3 分钟再换机型。"""
+    types = [*ON_DEMAND, "spot"] if spot == SPOT_PREFER else list(ON_DEMAND)
+    main = _gpu_nodepool(profile, max_replicas, warm_minutes, types)
+    if spot != SPOT_FALLBACK:
+        return [main]
+    extra = _gpu_nodepool(profile, max_replicas, warm_minutes, ["spot"])
+    return [
+        main,
+        {
+            **extra,
+            "metadata": {**extra["metadata"], "name": spot_pool_name(profile["name"])},
+            "spec": {**extra["spec"], "weight": max(1, profile["nodepoolWeight"] - 1)},
+        },
+    ]
+
+
+def _gpu_nodepool(
+    profile: Mapping[str, Any], max_replicas: int, warm_minutes: int, capacity_types: Sequence[str]
+) -> Manifest:
     labels = {NODE_ROLE_LABEL: "gpu", GPU_PROFILE_LABEL: profile["name"]}
     return {
         "apiVersion": KARPENTER_API,
@@ -178,7 +210,7 @@ def _gpu_nodepool(profile: Mapping[str, Any], max_replicas: int, warm_minutes: i
                     "taints": [GPU_TAINT],
                     "requirements": [
                         _requirement("node.kubernetes.io/instance-type", profile["instanceTypes"]),
-                        _requirement("karpenter.sh/capacity-type", ["reserved", "on-demand"]),
+                        _requirement("karpenter.sh/capacity-type", capacity_types),
                         _requirement("topology.k8s.aws/zone-id", profile["zoneIds"]),
                     ],
                     "expireAfter": NODE_EXPIRE_AFTER,
