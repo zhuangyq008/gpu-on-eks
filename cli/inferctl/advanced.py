@@ -100,6 +100,8 @@ _RANGES: Mapping[Path, Tuple[float, float]] = {
     ("serving", "gpu_memory_utilization"): (0.5, 0.98),
     ("serving", "max_images_per_request"): (0, 16),
     ("serving", "max_num_seqs"): (1, 1024),
+    ("serving", "max_model_len"): (1024, 1_048_576),
+    ("scaling", "warm_node_minutes"): (1, 1440),
     ("scaling", "target_utilization"): (0.1, 1.0),
     ("observability", "e2e_p95_seconds"): (0.1, 3600),
     ("scaling", "waiting_threshold"): (1, 1000),

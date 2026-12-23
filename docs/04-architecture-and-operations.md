@@ -289,7 +289,24 @@ flowchart LR
 
 ### 4.8 可以调的参数
 
-改 `~/.inferctl/qwen-vl/config.json` 里对应的字段，再运行 `./inferctl deploy --update`（§5.4）。
+用 `--set 键=值` 修改，可以写多次。工具会先校验，列出「旧值 → 新值」，确认后保存并更新，改之前的配置留在 `config.json.bak`：
+
+```bash
+./inferctl deploy --name qwen-vl --update --set gpu.minReplicas=2 --set gpu.maxReplicas=4   # 副本数
+./inferctl deploy --name qwen-vl --update --set observability.e2e_p95_seconds=5            # 延迟告警阈值
+./inferctl deploy --name qwen-vl --update --set network.az_affinity=prefer-gpu-az          # 应用和 GPU 同 AZ
+./inferctl deploy --name qwen-vl --update --set capacity.gpu_spot=fallback                 # 没货时用 Spot
+./inferctl deploy --name qwen-vl --update --set features.alertEmail=ops@example.com        # 告警邮箱
+./inferctl deploy --name qwen-vl --update --set scaling.c_sla.g7e-1gpu=40                  # 某个机型的并发
+./inferctl deploy --name qwen-vl --update --set observability.extra_log_namespaces=app1,app2   # 列表用逗号分隔
+```
+
+- 键就是下表「位置」一列的名字，去掉开头的 `advanced.`。清空一项用 `null`。
+- 自动化时加 `--approve`，不再询问。
+- 会重启 vLLM、替换节点的，确认时会提示。**会永久删除日志、断开公网端点或增加外部管理员的，要手动输入 `y`**，直接回车不会执行。调大 `gpu.maxReplicas` 时会检查 G/VT 配额，不够只提醒，不阻止。
+- `config.json.bak` 只保留上一次的配置，重要的修改前请自己再备份一份。
+- **改了会重建集群的会被拒绝**，例如 VPC 网段、加密密钥；还没有实现的配置项也会被拒绝。
+- 直接编辑 `~/.inferctl/qwen-vl/config.json` 再运行 `--update` 也可以，效果一样。
 
 | 参数 | 位置 | 默认 | 作用 |
 |---|---|---|---|
@@ -418,9 +435,11 @@ kubectl get nodeclaims -w        # 可以看到 Karpenter 拉起通用节点
 
 ### 5.4 调整副本范围、扩缩容参数（`scale` 命令上线前的临时做法）
 
-1. 编辑 `~/.inferctl/qwen-vl/config.json`：`gpu.minReplicas` / `gpu.maxReplicas`，或者 `advanced.scaling.*`（§4.8）。
-2. 运行 `./inferctl deploy --update`。inferctl 会重新校验配置，然后更新 NodePool 的 GPU 上限和 ScaledObject，正在服务的副本不会重启。
-3. 注意：这样改**不会重新检查 G/VT 配额**。调大 maxReplicas 之前，请先在 Service Quotas 里确认配额够用。
+```bash
+./inferctl deploy --name qwen-vl --update --set gpu.minReplicas=2 --set gpu.maxReplicas=4
+```
+
+会更新 NodePool 的 GPU 上限和 ScaledObject，正在服务的副本不会重启。其他可以改的配置和用法见 §4.8。
 
 ### 5.5 暂停 / 恢复 GPU（不用的时候省钱）
 

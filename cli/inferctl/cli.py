@@ -13,7 +13,8 @@ from typing import Any, Callable, Dict, Mapping, Optional, Sequence
 from . import build_info
 from .advanced import C_SLA_RANGE, ConfigError, load_advanced, validate
 from .autoscaling import scaled_objects
-from .catalog import MAX_GPU_REPLICAS
+from .capacity import max_replicas_by_quota
+from .catalog import GPU_QUOTA_CODE, MAX_GPU_REPLICAS, PROFILES
 from .console import Aborted, Console
 from .endpoints import plan_endpoints, wanted_interface_endpoints
 from .gateway import AwsGateway, GatewayError
@@ -24,8 +25,9 @@ from .names import is_hosted_zone, is_k8s_name
 from .paths import DeploymentPaths, write_private
 from .placement import preferred_zone
 from .preflight import PreflightReport, pick_system_instance_type, run_preflight
-from .questions import MAX_DNS_ZONES, ask_all, ask_az_affinity, ask_model_source
+from .questions import MAX_DNS_ZONES, ask_all, ask_az_affinity, ask_model_source, validate_email
 from .render import show_preflight, summary_lines
+from .settings import Change, apply_settings, consequences, show
 from .store import save_config
 from .toolchain import ToolError
 from .versions import VersionsError, load_versions
@@ -126,6 +128,14 @@ def _parser() -> argparse.ArgumentParser:
                 help="用上次保存的配置重新执行全部阶段（升级交付包后使用，不提问）",
             )
             cmd.add_argument(
+                "--set",
+                action="append",
+                default=[],
+                metavar="键=值",
+                dest="settings",
+                help="和 --update 一起用：改一项配置，例如 gpu.maxReplicas=4，可以写多次",
+            )
+            cmd.add_argument(
                 "--output", default=None, help="配置保存路径（默认 ~/.inferctl/<name>/config.json）"
             )
     return parser
@@ -153,6 +163,12 @@ def main(
         install_fn = install or _default_install  # 调用时再解析，测试可以替换
         if getattr(args, "resume", False) and getattr(args, "update", False):
             raise ConfigError("--resume 和 --update 只能选一个")
+        if getattr(args, "plan", False) and (args.resume or args.update):
+            raise ConfigError("--plan 只用于首次部署，不能和 --resume / --update 一起用")
+        if getattr(args, "settings", None) and not args.update:
+            raise ConfigError(
+                "--set 要和 --update 一起用（首次部署的配置写在 config.yaml 里，用 --config 指定）"
+            )
         if getattr(args, "resume", False) or getattr(args, "update", False):
             return _resume(con, gateway_factory(args.region), args, install_fn)
         advanced = load_advanced(args.config)
@@ -291,13 +307,23 @@ def _resume(con: Console, gw: AwsGateway, args: argparse.Namespace, install: Ins
     except (OSError, ValueError) as exc:
         raise ConfigError(f"找不到可以继续的部署配置 {path}，请先运行 ./inferctl deploy") from exc
     _validate_saved_config(config, gw)
-    migrated = migrate_config(config)
+    migrated, changes = apply_settings(migrate_config(config), args.settings)
     validate(migrated["advanced"])  # 手改过的高级配置也要重新校验
+    _validate_saved_gpu_numbers(migrated["gpu"])
+    _validate_saved_addons(migrated["addons"])
+    _validate_email(migrated)
     _check_scaling(migrated)
     con.status("info", f"模型：{describe(_resolve_model(migrated))}")
+    if args.settings:
+        _confirm_changes(con, gw, migrated, changes, args)
     if migrated != config:
+        if changes:
+            write_private(f"{path}.bak", json.dumps(config, ensure_ascii=False, indent=2) + "\n")
         write_private(path, json.dumps(migrated, ensure_ascii=False, indent=2) + "\n")
-        con.status("info", "已为保存的配置补上新版本新增的字段（不改变你的选择）")
+        if changes:
+            con.status("ok", f"配置已保存，改之前的在 {path}.bak")
+        else:
+            con.status("info", "已为保存的配置补上新版本新增的字段（不改变你的选择）")
     action = "更新" if args.update else "继续部署"
     con.status("info", f"{action} {config['name']}（{config['account']} / {config['region']}）")
     request = _request(con, config["name"], config["region"], config["account"], migrated, path)
@@ -307,6 +333,52 @@ def _resume(con: Console, gw: AwsGateway, args: argparse.Namespace, install: Ins
     )
     _print_done(con, config["name"], migrated)
     return EXIT_OK
+
+
+def _validate_email(config: Mapping[str, Any]) -> None:
+    found = validate_email(config["features"].get("alertEmail") or "")
+    if found:
+        raise ConfigError(found)
+
+
+def _confirm_changes(
+    con: Console,
+    gw: AwsGateway,
+    config: Mapping[str, Any],
+    changes: Sequence[Change],
+    args: argparse.Namespace,
+) -> None:
+    """列出「旧值 → 新值」，确认后才保存和部署。"""
+    if not changes:
+        con.status("info", "这些配置本来就是这个值，没有变化")
+        return
+    con.heading("要修改的配置")
+    for change in changes:
+        con.line(f"  {change.key}：{show(change.old)} → {show(change.new)}")
+    notes, dangerous = consequences(changes, config["account"])
+    for note in notes:
+        con.status("warn", note)
+    if any(change.key == "gpu.maxReplicas" for change in changes):
+        _warn_quota(con, gw, config["gpu"])
+    if args.approve:
+        return
+    if not con.interactive:
+        raise Aborted("非交互模式需要再加 --approve 才会修改配置")
+    if not con.ask_bool("保存并更新？", not dangerous):
+        raise Aborted("已取消")
+
+
+def _warn_quota(con: Console, gw: AwsGateway, gpu: Mapping[str, Any]) -> None:
+    """按总配额检查每个机型（已用的里面包含这个部署自己的 GPU，所以不减）。"""
+    limit = gw.quota("ec2", GPU_QUOTA_CODE)
+    for saved in gpu["profiles"] if limit is not None else ():
+        profile = next((p for p in PROFILES if p.name == saved["name"]), None)
+        if profile and max_replicas_by_quota(profile, limit) < gpu["maxReplicas"]:
+            con.status(
+                "warn",
+                f"{profile.instance_type} 跑满 {gpu['maxReplicas']} 个副本需要 "
+                f"{profile.vcpus_for(gpu['maxReplicas'])} vCPU，G/VT 配额只有 {limit:.0f}，超出的扩不出来",
+            )
 
 
 _ACCOUNT = re.compile(r"^\d{12}$")

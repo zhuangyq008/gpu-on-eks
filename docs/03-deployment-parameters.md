@@ -164,7 +164,7 @@ $ ./inferctl deploy
 
 ### 3.3 高级配置（`config.yaml`，全部可选，不写就用默认值）
 
-> 下面每一项都会被校验，写错会直接报错。但其中一部分在当前版本**还没有接入，填了也不生效**，已在注释里标为「（未生效）」。部署后要修改，改 `~/.inferctl/<name>/config.json` 里的 `advanced` 部分，再运行 `./inferctl deploy --update`（见 [04 §4.8](04-architecture-and-operations.md#48-可以调的参数)）。
+> 下面每一项都会被校验，写错会直接报错。但其中一部分在当前版本**还没有接入，填了也不生效**，已在注释里标为「（未生效）」。部署后要修改，用 `./inferctl deploy --update --set 键=值`（见 [04 §4.8](04-architecture-and-operations.md#48-可以调的参数)）。
 
 ```yaml
 model:                               # 用哪个模型、权重从哪里来，见 04 §5.9
@@ -307,7 +307,7 @@ cdk:
 | 命令 | 作用 | 状态 |
 |---|---|---|
 | `preflight` | 只做环境检查（只读） | ✅ |
-| `deploy` | 首次部署。`--resume` 从中断处继续；`--update` 用保存的配置重新执行全部阶段；`--plan` 只生成配置；`--yes --approve` 无人值守部署 | ✅ |
+| `deploy` | 首次部署。`--resume` 从中断处继续；`--update` 用保存的配置重新执行全部阶段，加 `--set 键=值` 可以同时改配置；`--plan` 只生成配置；`--yes --approve` 无人值守部署 | ✅ |
 | `status` | 当前阶段、各组件状态、访问地址、获取 API Key 的命令 | ⏳ 临时用 [04 §6.2](04-architecture-and-operations.md#62-日常巡检) 的命令 |
 | `test` | 在集群内发测试请求（选了内部访问时用它验证） | ⏳ 临时用 `e2e/infer_test.py`（[04 §5.2](04-architecture-and-operations.md#52-调用推理服务)） |
 | `scale --min N --max M` | 调整副本范围，会按配额校验 | ⏳ 临时做法见 [04 §5.4](04-architecture-and-operations.md#54-调整副本范围扩缩容参数scale-命令上线前的临时做法) |

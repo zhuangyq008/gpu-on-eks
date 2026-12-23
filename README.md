@@ -44,6 +44,7 @@ cd gpu-on-eks
 ./inferctl deploy                     # 环境检查 + 4 个问题 + 确认 → 部署
 ./inferctl deploy --resume            # 断线或失败后，从中断的阶段继续
 ./inferctl deploy --update            # 用保存的配置重新执行所有阶段（升级、改参数后）
+./inferctl deploy --update --set gpu.maxReplicas=4   # 改一项配置并更新，可以写多次（docs/04 §4.8）
 ./inferctl deploy --plan              # 只生成并保存配置，不部署
 ./inferctl deploy --yes --approve     # 无人值守：默认值 + 直接部署
 ./inferctl deploy --config config.yaml   # 带高级配置（需要 PyYAML）
