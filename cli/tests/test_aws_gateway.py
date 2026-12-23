@@ -9,8 +9,8 @@ from unittest.mock import MagicMock
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError, NoCredentialsError
 
-from qwenctl.aws_gateway import Boto3Gateway
-from qwenctl.gateway import GatewayError
+from inferctl.aws_gateway import Boto3Gateway
+from inferctl.gateway import GatewayError
 
 
 def _client_error(code: str, message: str = "boom") -> ClientError:

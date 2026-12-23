@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-OBSERVER_DIR = os.path.join(os.path.dirname(__file__), "..", "qwenctl", "assets", "observer")
+OBSERVER_DIR = os.path.join(os.path.dirname(__file__), "..", "inferctl", "assets", "observer")
 sys.path.insert(0, OBSERVER_DIR)
 
 import clients
@@ -34,7 +34,7 @@ def _pod(uid="u1", ready=218, node="n1", conditions=None, restarts=0, created=0)
             "name": "vllm-g6-tp2-abc-xyz",
             "uid": uid,
             "creationTimestamp": _iso(created),
-            "labels": {"qwenctl/gpu-profile": "g6-tp2"},
+            "labels": {"inferctl/gpu-profile": "g6-tp2"},
         },
         "spec": {"nodeName": node} if node else {},
         "status": {
@@ -146,7 +146,7 @@ def test_go_durations(text, seconds):
 
 def _deployment(name, desired, ready):
     return {
-        "metadata": {"name": f"vllm-{name}", "labels": {"qwenctl/gpu-profile": name}},
+        "metadata": {"name": f"vllm-{name}", "labels": {"inferctl/gpu-profile": name}},
         "spec": {"replicas": desired},
         "status": {"readyReplicas": ready} if ready else {},
     }
@@ -164,7 +164,7 @@ def _scaler(name, maximum, paused=False, ready="True", fallback="False"):
 
 def _node(role, ready="True", gpu="True"):
     conditions = [{"type": "Ready", "status": ready}, {"type": "AcceleratedHardwareReady", "status": gpu}]
-    return {"metadata": {"labels": {"qwenctl/node-role": role}}, "status": {"conditions": conditions}}
+    return {"metadata": {"labels": {"inferctl/node-role": role}}, "status": {"conditions": conditions}}
 
 
 def _collect(state, waiting=0, now=1000):
@@ -338,13 +338,13 @@ class FakeLogs:
 def test_cloudwatch_writer_sorts_records_and_adds_dimensions():
     logs, sent = FakeLogs(), []
     cloudwatch = type("C", (), {"put_metric_data": lambda self, **kw: sent.append(kw)})()
-    writer = clients.CloudWatch(cloudwatch, logs, "QwenVL", "qwen-vl")
+    writer = clients.CloudWatch(cloudwatch, logs, "Inferctl", "qwen-vl")
     writer.put_records("g", [])
     writer.put_records("g", [(2, {"a": "二"}), (1, {"a": 1})])
     assert [e["timestamp"] for e in logs.calls[0]["logEvents"]] == [1, 2]
     assert json.loads(logs.calls[0]["logEvents"][1]["message"]) == {"a": "二"}
     writer.put_metrics([("X", 1, "Count", {"Profile": "p"})])
-    assert sent[0]["Namespace"] == "QwenVL"
+    assert sent[0]["Namespace"] == "Inferctl"
     assert sent[0]["MetricData"][0]["Dimensions"] == [
         {"Name": "Deployment", "Value": "qwen-vl"},
         {"Name": "Profile", "Value": "p"},

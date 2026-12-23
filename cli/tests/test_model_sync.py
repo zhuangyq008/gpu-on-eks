@@ -11,10 +11,10 @@ from typing import Dict, Optional
 import pytest
 from botocore.exceptions import ClientError
 
-# 这个脚本在 vLLM 镜像里运行，huggingface_hub 不是 qwenctl（CloudShell 端）的依赖
+# 这个脚本在 vLLM 镜像里运行，huggingface_hub 不是 inferctl（CloudShell 端）的依赖
 pytest.importorskip("huggingface_hub")
 
-SCRIPT = os.path.join(os.path.dirname(__file__), "..", "qwenctl", "assets", "model_sync.py")
+SCRIPT = os.path.join(os.path.dirname(__file__), "..", "inferctl", "assets", "model_sync.py")
 spec = importlib.util.spec_from_file_location("model_sync", SCRIPT)
 model_sync = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(model_sync)

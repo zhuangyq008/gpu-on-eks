@@ -1,5 +1,5 @@
 {
-  "_comment": "锁定版本（docs/03 §3.4）。Python（qwenctl）和 CDK 都读这个文件；升级时整体验证后一起改。2026-11-03 核对。",
+  "_comment": "锁定版本（docs/03 §3.4）。Python（inferctl）和 CDK 都读这个文件；升级时整体验证后一起改。2026-11-03 核对。",
   "kubernetes": "1.36",
   "bottlerocket": "v1.68.1",
   "eksAddons": {

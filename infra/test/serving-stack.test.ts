@@ -91,7 +91,7 @@ describe("推理服务栈", () => {
     });
   });
 
-  test("vLLM 和同步 Job 的 Pod Identity 关联到 qwenctl 生成的命名", () => {
+  test("vLLM 和同步 Job 的 Pod Identity 关联到 inferctl 生成的命名", () => {
     template.hasResourceProperties("AWS::EKS::PodIdentityAssociation", {
       ClusterName: "qwen-vl",
       Namespace: "qwen-vl",
@@ -134,7 +134,7 @@ describe("推理服务栈", () => {
     );
   });
 
-  test("vLLM 能读编译缓存但不能写（缓存里有代码，只由 qwenctl 用部署者凭证写入）", () => {
+  test("vLLM 能读编译缓存但不能写（缓存里有代码，只由 inferctl 用部署者凭证写入）", () => {
     const vllm = statementsFor(template, "VllmRole");
     expect(JSON.stringify(vllm)).toContain("/compile-cache/*");
     expect(

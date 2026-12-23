@@ -2,13 +2,13 @@ from dataclasses import replace
 
 import pytest
 
-from qwenctl.advanced import load_advanced
-from qwenctl.catalog import GPU_QUOTA_CODE, STANDARD_QUOTA_CODE
-from qwenctl.console import Aborted
-from qwenctl.gateway import Certificate, VpcDns
-from qwenctl.models import SubnetRef
-from qwenctl.preflight import run_preflight
-from qwenctl.questions import ask_all, validate_cidrs, validate_email
+from inferctl.advanced import load_advanced
+from inferctl.catalog import GPU_QUOTA_CODE, STANDARD_QUOTA_CODE
+from inferctl.console import Aborted
+from inferctl.gateway import Certificate, VpcDns
+from inferctl.models import SubnetRef
+from inferctl.preflight import run_preflight
+from inferctl.questions import ask_all, validate_cidrs, validate_email
 
 from .conftest import CPU_TYPES, MY_OFFERINGS, VPC, FakeGateway, Subnet, make_console
 
@@ -75,8 +75,8 @@ def test_open_to_internet_needs_explicit_confirmation(gw):
 
 
 def test_open_to_internet_is_refused_in_non_interactive_mode(gw):
-    from qwenctl.models import NetworkChoice
-    from qwenctl.questions import NetworkResult, _ask_public
+    from inferctl.models import NetworkChoice
+    from inferctl.questions import NetworkResult, _ask_public
 
     report = run_preflight(gw, "qwen-vl", ADV)
     con, _ = make_console([], assume_defaults=True)
@@ -127,7 +127,7 @@ def test_vpc_without_system_node_type_is_rejected(gw):
     assert report.passed
     subnets = tuple(s for s in gw.subnet_list if s.zone_id != "apse5-az1")
     no_cpu_gw = replace(gw, offering_map=offerings, subnet_list=subnets)
-    from qwenctl.questions import VpcRejected, inspect_existing_vpc
+    from inferctl.questions import VpcRejected, inspect_existing_vpc
 
     with pytest.raises(VpcRejected, match="系统节点机型"):
         inspect_existing_vpc(VPC, report, no_cpu_gw)
@@ -195,7 +195,7 @@ def test_unimplemented_options_are_labelled(gw):
     _, out = _ask(gw, ["", "", "", "", "", "ops@example.com"])
     assert "当前版本的推理 API 只能在集群内访问" in out
     assert "点击确认后才能收到告警" in out
-    assert "qwenctl test" not in out
+    assert "inferctl test" not in out
 
 
 def test_fallback_quota_shortfall_warns():

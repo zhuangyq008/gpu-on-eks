@@ -1,4 +1,4 @@
-"""编译缓存：key 计算（qwenctl/compile_cache.py）和 initContainer 里的恢复脚本（assets/compile_cache_restore.py）。"""
+"""编译缓存：key 计算（inferctl/compile_cache.py）和 initContainer 里的恢复脚本（assets/compile_cache_restore.py）。"""
 
 from __future__ import annotations
 
@@ -11,14 +11,14 @@ import tarfile
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError, ResponseStreamingError
 
-from qwenctl import compile_cache
+from inferctl import compile_cache
 
 pytestmark = pytest.mark.skipif(
     not hasattr(tarfile, "data_filter"),
     reason="tarfile 解压过滤器要 Python 3.9.17+ / 3.12（vLLM 镜像是 3.12）",
 )
 
-SCRIPT = os.path.join(os.path.dirname(__file__), "..", "qwenctl", "assets", "compile_cache_restore.py")
+SCRIPT = os.path.join(os.path.dirname(__file__), "..", "inferctl", "assets", "compile_cache_restore.py")
 spec = importlib.util.spec_from_file_location("compile_cache_restore", SCRIPT)
 restore_script = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(restore_script)
@@ -93,13 +93,13 @@ def test_network_drop_mid_stream_leaves_a_clean_directory(tmp_path):
     assert os.listdir(root) == []  # 截断的产物不能留给 vLLM
 
 
-def test_restore_limits_come_from_qwenctl(tmp_path):
-    """恢复脚本的上限由 qwenctl 经环境变量传入：和上传前的检查是同一份。"""
+def test_restore_limits_come_from_inferctl(tmp_path):
+    """恢复脚本的上限由 inferctl 经环境变量传入：和上传前的检查是同一份。"""
     init = compile_cache.restore_container(image="i", bucket="b", key="k", region="r", security_context={})
     env = {e["name"]: e["value"] for e in init["env"]}
-    assert int(env["QWENCTL_CACHE_MAX_BYTES"]) == compile_cache.MAX_ARCHIVE_BYTES
-    assert int(env["QWENCTL_CACHE_MAX_MEMBERS"]) == compile_cache.MAX_MEMBERS
-    assert int(env["QWENCTL_CACHE_MAX_UNPACKED"]) == compile_cache.MAX_UNPACKED_BYTES
+    assert int(env["INFERCTL_CACHE_MAX_BYTES"]) == compile_cache.MAX_ARCHIVE_BYTES
+    assert int(env["INFERCTL_CACHE_MAX_MEMBERS"]) == compile_cache.MAX_MEMBERS
+    assert int(env["INFERCTL_CACHE_MAX_UNPACKED"]) == compile_cache.MAX_UNPACKED_BYTES
 
 
 def _special(kind, name="torch_compile_cache/x", linkname=""):
@@ -162,7 +162,7 @@ def test_corrupt_archive_is_cleared(tmp_path):
 def test_oversized_object_is_ignored(tmp_path):
     s3 = FakeS3(_archive({"a": b"1"}), size=101)
     assert "大小异常" in restore_script.restore(
-        s3, "bucket", "key", str(tmp_path), {"QWENCTL_CACHE_MAX_BYTES": "100"}
+        s3, "bucket", "key", str(tmp_path), {"INFERCTL_CACHE_MAX_BYTES": "100"}
     )
     assert os.listdir(tmp_path) == []
 
@@ -223,7 +223,7 @@ def _write(path, data):
 
 def test_unpacked_size_limit_applies_on_restore(tmp_path):
     body = _archive({"a": b"x" * 6, "b": b"y" * 6})
-    env = {"QWENCTL_CACHE_MAX_UNPACKED": "10"}
+    env = {"INFERCTL_CACHE_MAX_UNPACKED": "10"}
     message = restore_script.restore(FakeS3(body), "bucket", "key", str(tmp_path), env)
     assert "超过上限" in message and os.listdir(tmp_path) == []
 

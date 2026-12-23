@@ -1,5 +1,5 @@
 /**
- * 部署配置契约：qwenctl（cli/qwenctl/models.py）生成的 JSON。
+ * 部署配置契约：inferctl（cli/inferctl/models.py）生成的 JSON。
  * CDK 只信任通过这里校验的配置；契约测试见 test/contract.test.ts。
  */
 import * as fs from "fs";
@@ -65,7 +65,7 @@ const k8sName = z
     message: "不能使用 kube- 开头的系统命名空间",
   });
 
-/** 推理服务的命名：由 qwenctl 生成，CDK 用来建 Pod Identity 关联和限定 S3 前缀 */
+/** 推理服务的命名：由 inferctl 生成，CDK 用来建 Pod Identity 关联和限定 S3 前缀 */
 const servingSchema = z
   .object({
     namespace: k8sName,
@@ -119,7 +119,7 @@ const networkSchema = z.object({
   }),
 });
 
-/** 小写域名，至少两级，结尾不带点（Route 53 返回的区域名带点，qwenctl 写配置时去掉） */
+/** 小写域名，至少两级，结尾不带点（Route 53 返回的区域名带点，inferctl 写配置时去掉） */
 const DOMAIN_NAME =
   /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 /** ExternalDNS 的 IAM 策略逐个列出区域 ARN，限制数量让策略大小可控 */
@@ -135,10 +135,10 @@ const hostedZoneSchema = z.object({
     .regex(DOMAIN_NAME, "应该是小写域名，结尾不带点（例如 example.com）"),
 });
 
-/** 客户 Web 应用的集群插件。整段可选：旧版 qwenctl 生成的配置没有这个字段 */
+/** 客户 Web 应用的集群插件。整段可选：旧版 inferctl 生成的配置没有这个字段 */
 const addonsSchema = z
   .object({
-    // AWS Load Balancer Controller 的 IAM 角色 + WAF WebACL（控制器本身由 qwenctl 用 Helm 安装）
+    // AWS Load Balancer Controller 的 IAM 角色 + WAF WebACL（控制器本身由 inferctl 用 Helm 安装）
     ingress: z.object({ enabled: z.boolean() }),
     externalDns: z.object({
       enabled: z.boolean(),

@@ -10,7 +10,7 @@ from typing import Dict, List, Optional, Sequence
 
 import pytest
 
-from qwenctl.installer import (
+from inferctl.installer import (
     PHASES,
     InstallContext,
     InstallError,
@@ -20,10 +20,10 @@ from qwenctl.installer import (
     pull_chart,
     run_install,
 )
-from qwenctl.paths import DeploymentPaths
-from qwenctl.runner import CommandError, CommandResult
-from qwenctl.serving import vllm_deployments
-from qwenctl.versions import load_versions
+from inferctl.paths import DeploymentPaths
+from inferctl.runner import CommandError, CommandResult
+from inferctl.serving import vllm_deployments
+from inferctl.versions import load_versions
 
 from .conftest import make_console
 from .sample_config import generate
@@ -75,7 +75,7 @@ def _cache_archive(members=None) -> bytes:
 
 
 # 可观测性的采集组件，另有 test_observability.py 覆盖
-COLLECTOR_NAMESPACES = ("qwenctl-observability", "monitoring")
+COLLECTOR_NAMESPACES = ("inferctl-observability", "monitoring")
 
 
 class FakeRunner:
@@ -184,7 +184,7 @@ def _infra(tmp_path, with_modules=False, with_typescript=False, with_dist=True):
 
 
 def _ctx(tmp_path, runner, infra=None, bootstrapped=False, config=None, versions=None):
-    paths = DeploymentPaths(str(tmp_path / "home" / ".qwenctl" / "qwen-vl")).ensure()
+    paths = DeploymentPaths(str(tmp_path / "home" / ".inferctl" / "qwen-vl")).ensure()
     con, out = make_console()
     ctx = InstallContext(
         name="qwen-vl",
@@ -226,7 +226,7 @@ def test_full_install_runs_every_phase_in_order(tmp_path):
     assert installs[0].split()[4].endswith("charts/karpenter-crd-1.15.1.tgz")
     assert "--skip-crds" in installs[1] and "--wait" in installs[1]
     apply = next(c for c in runner.calls if "apply" in c["args"] and "NodePool" in (c["input"] or ""))
-    assert apply["args"][-4:] == ["--field-manager", "qwenctl", "-f", "-"]
+    assert apply["args"][-4:] == ["--field-manager", "inferctl", "-f", "-"]
     items = json.loads(apply["input"])["items"]
     assert [i["metadata"]["name"] for i in items if i["kind"] == "NodePool"] == [
         "general",
@@ -328,7 +328,7 @@ def test_outputs_fall_back_to_local_file_when_cloudformation_fails(tmp_path):
 def test_karpenter_values_pin_controller_to_system_nodes_and_set_region():
     values = karpenter_values("qwen-vl", "ap-southeast-5", "queue-1")
     assert values["settings"] == {"clusterName": "qwen-vl", "interruptionQueue": "queue-1"}
-    assert values["nodeSelector"] == {"qwenctl/node-role": "system"}
+    assert values["nodeSelector"] == {"inferctl/node-role": "system"}
     assert {"key": "CriticalAddonsOnly", "operator": "Exists"} in values["tolerations"]
     assert {"name": "AWS_REGION", "value": "ap-southeast-5"} in values["controller"]["env"]
 
@@ -352,7 +352,7 @@ def test_chart_cache_and_registry_config_are_owner_only(tmp_path):
 
 
 def test_write_private_replaces_stale_tmp_with_loose_permissions(tmp_path):
-    from qwenctl.paths import write_private
+    from inferctl.paths import write_private
 
     target = tmp_path / "state.json"
     stale = tmp_path / "state.json.tmp"
@@ -367,7 +367,7 @@ def test_write_private_replaces_stale_tmp_with_loose_permissions(tmp_path):
 @pytest.fixture(autouse=True)
 def fast_clock(monkeypatch):
     """把等待循环的时钟换成假的：每次 sleep 前进对应秒数，测试不真的等待。"""
-    from qwenctl import installer
+    from inferctl import installer
 
     clock = {"t": 0.0}
     monkeypatch.setattr(installer, "_now", lambda: clock["t"])
@@ -380,7 +380,7 @@ def _items(payload):
     return data["items"] if data.get("kind") == "List" else [data]
 
 
-def _applied(runner, kind, manager="qwenctl"):
+def _applied(runner, kind, manager="inferctl"):
     return [
         i
         for c in runner.calls
@@ -447,7 +447,7 @@ def test_serving_without_capacity_warns_instead_of_hanging(tmp_path):
 
 
 def test_pod_summary_states():
-    from qwenctl.installer import _pod_summary
+    from inferctl.installer import _pod_summary
 
     waiting = {"status": {"containerStatuses": [{"state": {"waiting": {"reason": "ImagePullBackOff"}}}]}}
     loading = {"status": {"containerStatuses": [{"ready": False, "state": {"running": {}}}]}}
@@ -478,7 +478,7 @@ def test_platform_charts_go_to_their_namespaces_on_system_nodes(tmp_path):
     ]
     with open(os.path.join(ctx.paths.root, "prometheus-values.json"), encoding="utf-8") as handle:
         values = json.load(handle)
-    assert values["prometheus"]["prometheusSpec"]["nodeSelector"] == {"qwenctl/node-role": "system"}
+    assert values["prometheus"]["prometheusSpec"]["nodeSelector"] == {"inferctl/node-role": "system"}
     assert values["grafana"] == {"enabled": False}
 
 
@@ -521,21 +521,21 @@ def test_keda_is_installed_only_after_prometheus_is_available(tmp_path):
 
 
 def test_replicas_are_handed_to_a_separate_field_manager(tmp_path):
-    """qwenctl 的 apply 省略 replicas 时，replicas 不能只归 qwenctl 所有，否则 SSA 会把它重置为 1。"""
+    """inferctl 的 apply 省略 replicas 时，replicas 不能只归 inferctl 所有，否则 SSA 会把它重置为 1。"""
     runner = FakeRunner(deployments={"vllm-g7e-1gpu": 3})
     ctx, _ = _ctx(tmp_path, runner)
     run_install(ctx, resume=False)
     assert _manager_order(runner) == [
-        ("qwenctl-replicas", ["vllm-g7e-1gpu"]),  # 已有的：先交出（值不变），再省略 replicas
-        ("qwenctl", ["vllm-g7e-1gpu", "vllm-g6-tp2"]),
-        ("qwenctl-replicas", ["vllm-g6-tp2"]),  # 新建的：创建后马上交出
+        ("inferctl-replicas", ["vllm-g7e-1gpu"]),  # 已有的：先交出（值不变），再省略 replicas
+        ("inferctl", ["vllm-g7e-1gpu", "vllm-g6-tp2"]),
+        ("inferctl-replicas", ["vllm-g6-tp2"]),  # 新建的：创建后马上交出
     ]
     # 部分对象不能包在 v1 List 里：kubectl 会在客户端按完整 Deployment 校验而拒绝（真实集群上踩过）
     payloads = [
-        json.loads(c["input"]) for c in runner.calls if c["input"] and "qwenctl-replicas" in c["args"]
+        json.loads(c["input"]) for c in runner.calls if c["input"] and "inferctl-replicas" in c["args"]
     ]
     assert payloads and all(p["kind"] == "Deployment" for p in payloads)
-    handover = {d["metadata"]["name"]: d for d in _applied(runner, "Deployment", "qwenctl-replicas")}
+    handover = {d["metadata"]["name"]: d for d in _applied(runner, "Deployment", "inferctl-replicas")}
     assert handover["vllm-g7e-1gpu"]["spec"] == {"replicas": 3}
     assert handover["vllm-g6-tp2"]["spec"] == {"replicas": 0}
 
@@ -594,11 +594,11 @@ def test_fresh_install_creates_with_initial_replicas_then_hands_them_over(tmp_pa
     ctx, _ = _ctx(tmp_path, runner)
     run_install(ctx, resume=False)
     assert _manager_order(runner) == [
-        ("qwenctl", ["vllm-g7e-1gpu", "vllm-g6-tp2"]),
-        ("qwenctl-replicas", ["vllm-g6-tp2"]),
-        ("qwenctl-replicas", ["vllm-g7e-1gpu"]),
+        ("inferctl", ["vllm-g7e-1gpu", "vllm-g6-tp2"]),
+        ("inferctl-replicas", ["vllm-g6-tp2"]),
+        ("inferctl-replicas", ["vllm-g7e-1gpu"]),
     ]
-    handover = {d["metadata"]["name"]: d["spec"] for d in _applied(runner, "Deployment", "qwenctl-replicas")}
+    handover = {d["metadata"]["name"]: d["spec"] for d in _applied(runner, "Deployment", "inferctl-replicas")}
     assert handover == {
         "vllm-g7e-1gpu": {"replicas": ctx.config["gpu"]["minReplicas"]},
         "vllm-g6-tp2": {"replicas": 0},
@@ -620,17 +620,17 @@ def _expected_key(tmp_path, profile="g7e-1gpu"):
     ctx, _ = _ctx(tmp_path / "probe", FakeRunner())
     deployments = vllm_deployments(ctx.config, ctx.versions, SERVING_OUTPUTS["ModelBucketName"])
     return next(
-        d["spec"]["template"]["metadata"]["annotations"]["qwenctl/compile-cache"]
+        d["spec"]["template"]["metadata"]["annotations"]["inferctl/compile-cache"]
         for d in deployments
-        if d["metadata"]["labels"]["qwenctl/gpu-profile"] == profile
+        if d["metadata"]["labels"]["inferctl/gpu-profile"] == profile
     )
 
 
 def _annotated_pod(key, profile="g7e-1gpu", name=None):
     metadata = {
         "name": name or f"vllm-{profile}-5d8f7c9b6-x2k4q",
-        "labels": {"app": "qwen-vl", "qwenctl/gpu-profile": profile},
-        "annotations": {"qwenctl/compile-cache": key},
+        "labels": {"app": "qwen-vl", "inferctl/gpu-profile": profile},
+        "annotations": {"inferctl/compile-cache": key},
     }
     return {**READY_POD, "metadata": metadata}
 
@@ -673,7 +673,7 @@ def test_compile_cache_failure_only_warns(tmp_path):
 
 
 def test_oversized_compile_cache_is_not_uploaded(tmp_path, monkeypatch):
-    from qwenctl import compile_cache
+    from inferctl import compile_cache
 
     monkeypatch.setattr(compile_cache, "MAX_ARCHIVE_BYTES", 4)
     runner = FakeRunner(pods=[_annotated_pod(_expected_key(tmp_path))])
@@ -820,7 +820,7 @@ def test_storage_class_uses_customer_cmk(tmp_path):
 
 
 def test_missing_vpc_output_fails_the_addons_phase(tmp_path, monkeypatch):
-    from qwenctl import installer
+    from inferctl import installer
 
     outputs = {k: v for k, v in EKS_OUTPUTS.items() if k != "VpcId"}
     monkeypatch.setattr(installer, "eks_outputs", lambda _ctx: outputs)
@@ -836,7 +836,10 @@ def test_admission_policies_are_applied_with_the_controller(tmp_path):
     ctx, _ = _ctx(tmp_path, runner)
     run_install(ctx, resume=False)
     policies = _applied(runner, "ValidatingAdmissionPolicy")
-    assert [p["metadata"]["name"] for p in policies] == ["qwenctl-lb-service-class", "qwenctl-public-alb-waf"]
+    assert [p["metadata"]["name"] for p in policies] == [
+        "inferctl-lb-service-class",
+        "inferctl-public-alb-waf",
+    ]
     # 按部署的 region 和推理命名空间生成
     assert "'qwen-vl'" in policies[0]["spec"]["validations"][1]["expression"]
     assert f":wafv2:{ctx.region}:{ctx.account}:" in policies[1]["spec"]["validations"][1]["expression"]
@@ -856,7 +859,7 @@ def test_no_admission_policies_without_the_controller(tmp_path):
     # 以前启用过、后来关掉：把护栏一起删掉
     delete = [c for c in runner.commands() if " delete validatingadmissionpolicybinding," in c]
     assert len(delete) == 1
-    assert "qwenctl-lb-service-class qwenctl-public-alb-waf --ignore-not-found" in delete[0]
+    assert "inferctl-lb-service-class inferctl-public-alb-waf --ignore-not-found" in delete[0]
     assert not any("upgrade --install aws-load-balancer-controller" in c for c in runner.commands())
 
 

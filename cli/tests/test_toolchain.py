@@ -6,8 +6,15 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from qwenctl import toolchain
-from qwenctl.toolchain import ToolError, detect_arch, ensure_tool, ensure_tools, https_fetch, missing_commands
+from inferctl import toolchain
+from inferctl.toolchain import (
+    ToolError,
+    detect_arch,
+    ensure_tool,
+    ensure_tools,
+    https_fetch,
+    missing_commands,
+)
 
 KUBECTL_BYTES = b"#!/bin/sh\necho kubectl\n"
 
@@ -109,12 +116,12 @@ def test_download_size_limit(monkeypatch):
     response.read.return_value = b"12345"
     response.__enter__.return_value = response
     with (
-        patch("qwenctl.toolchain.urllib.request.urlopen", return_value=response),
+        patch("inferctl.toolchain.urllib.request.urlopen", return_value=response),
         pytest.raises(ToolError, match="下载内容超过"),
     ):
         https_fetch("https://example.com/big")
     response.read.return_value = b"1234"
-    with patch("qwenctl.toolchain.urllib.request.urlopen", return_value=response):
+    with patch("inferctl.toolchain.urllib.request.urlopen", return_value=response):
         assert https_fetch("https://example.com/ok") == b"1234"
 
 
@@ -132,7 +139,7 @@ def test_tampered_cached_binary_is_replaced(tmp_path):
 def test_tool_directories_are_owner_only(tmp_path):
     import stat
 
-    target = tmp_path / ".qwenctl" / "bin"
+    target = tmp_path / ".inferctl" / "bin"
     ensure_tools({"tools": SPECS}, str(target), "amd64", FakeFetch(PAYLOADS))
     for directory in (target, target.parent):
         assert stat.S_IMODE(os.stat(directory).st_mode) == 0o700

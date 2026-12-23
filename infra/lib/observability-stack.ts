@@ -1,10 +1,10 @@
 /**
  * 可观测性栈（CloudWatch 模式）：日志组、SNS、告警、面板，以及采集组件的 Pod Identity 角色。
  *
- * 集群内的采集组件由 qwenctl 用 kubectl 安装（cli/qwenctl/observability.py）：
+ * 集群内的采集组件由 inferctl 用 kubectl 安装（cli/inferctl/observability.py）：
  * - Fluent Bit：平台组件和 vLLM 的容器日志 → app / platform 日志组
  * - observer：关键指标 → CloudWatch 自定义指标；K8s 事件和冷启动分段 → events / coldstart 日志组
- * 角色只能写这里列出的日志组和 QwenVL 指标命名空间。日志组由这个栈创建（有保留期），采集组件不能自己建。
+ * 角色只能写这里列出的日志组和 Inferctl 指标命名空间。日志组由这个栈创建（有保留期），采集组件不能自己建。
  */
 import * as cdk from 'aws-cdk-lib';
 import * as iam from 'aws-cdk-lib/aws-iam';
@@ -19,7 +19,7 @@ import { createDashboard } from './observability-dashboard';
 import { METRIC_NAMESPACE } from './observability-metrics';
 import { podIdentityRole } from './pod-identity';
 
-export const OBSERVABILITY_NAMESPACE = 'qwenctl-observability';
+export const OBSERVABILITY_NAMESPACE = 'inferctl-observability';
 export const FLUENT_BIT_SERVICE_ACCOUNT = 'fluent-bit';
 export const OBSERVER_SERVICE_ACCOUNT = 'observer';
 
@@ -86,7 +86,7 @@ function createLogGroups(scope: Construct, config: DeploymentConfig): LogGroups 
   const encryptionKey = kmsKeyArn ? kms.Key.fromKeyArn(scope, 'LogKey', kmsKeyArn) : undefined;
   const create = (kind: LogKind): logs.LogGroup =>
     new logs.LogGroup(scope, `Logs-${kind}`, {
-      logGroupName: `/qwenctl/${config.name}/${kind}`,
+      logGroupName: `/inferctl/${config.name}/${kind}`,
       retention: retention[kind] as logs.RetentionDays,
       encryptionKey,
       removalPolicy: cdk.RemovalPolicy.DESTROY,

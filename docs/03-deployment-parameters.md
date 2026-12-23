@@ -9,8 +9,8 @@
 
 | 维度 | 决策 |
 |---|---|
-| 交付形态 | 客户在自己账号的 CloudShell（或跳板机）里运行 `./qwenctl deploy` |
-| 执行位置 | **在执行 qwenctl 的客户端上执行**（2026-11-03 确认）：AWS 资源由 CloudFormation 在服务端创建；Helm chart 和 K8s 资源由本机的 helm/kubectl 安装。不使用 CodeBuild |
+| 交付形态 | 客户在自己账号的 CloudShell（或跳板机）里运行 `./inferctl deploy` |
+| 执行位置 | **在执行 inferctl 的客户端上执行**（2026-11-03 确认）：AWS 资源由 CloudFormation 在服务端创建；Helm chart 和 K8s 资源由本机的 helm/kubectl 安装。不使用 CodeBuild |
 | IaC | CDK TypeScript → CloudFormation（状态在服务端）。TypeScript 在发布交付包时预先编译，客户端只装运行依赖（实测 215 MB） |
 | 客户要回答的 | **4 个问题**：网络、访问方式、副本数、可选能力。其余参数自动探测或使用默认值 |
 | 目标 region | **ap-southeast-5（马来西亚）**；工具本身不绑定 region，使用 CloudShell 所在的 region |
@@ -30,18 +30,18 @@
 |---|---|
 | 20~30 分钟没有键盘或鼠标操作，会话就会断开，**正在运行的进程不算操作**；单个会话最长约 12 小时 | 整个部署远超 30 分钟，不能在 CloudShell 里直接跑 |
 | 1 vCPU / 2 GiB；只有 `$HOME` 的 1 GB 会跨会话保留；Docker 可用空间很小 | 权重（37.5 GB）和 vLLM 镜像（10 GB 以上）不能经过 CloudShell |
-| 预装了 `aws`、`cdk`、`kubectl`、`jq`、`python3` + boto3、`node`/`npm`、`docker`、`tmux`；**没有 `helm`、`eksctl`、`terraform`** | `qwenctl` 只依赖 Python 3 和 boto3；helm/kubectl 由 qwenctl 下载锁定版本（§1.4） |
+| 预装了 `aws`、`cdk`、`kubectl`、`jq`、`python3` + boto3、`node`/`npm`、`docker`、`tmux`；**没有 `helm`、`eksctl`、`terraform`** | `inferctl` 只依赖 Python 3 和 boto3；helm/kubectl 由 inferctl 下载锁定版本（§1.4） |
 
 **结论**：长时间的步骤都在服务端执行（CloudFormation 建 EKS、集群内 Job、临时 EC2），客户端只负责发起和查进度；每个阶段都可以重复执行，断线后重跑就能接着走。所以不需要额外的执行环境。
 
 ### 1.2 执行流程（客户端执行）
 
 ```
-./qwenctl deploy
+./inferctl deploy
   ① 环境检查（只读，约 20 s）
-  ② 4 个问题 + 确认页 → 配置保存到 ~/.qwenctl/<name>/config.json
+  ② 4 个问题 + 确认页 → 配置保存到 ~/.inferctl/<name>/config.json
   ③ 首次需要时征得同意，执行 cdk bootstrap
-  ④ 分阶段安装（进度记在 ~/.qwenctl/<name>/state.json）：
+  ④ 分阶段安装（进度记在 ~/.inferctl/<name>/state.json）：
      cdk-deps      安装 CDK 运行依赖（npm ci --omit=dev）
      cdk-bootstrap 只有首次需要
      cdk-deploy    CloudFormation：网络栈 + EKS 栈（集群、系统节点组、核心 add-on、Karpenter IAM）
@@ -49,7 +49,7 @@
                    + 集群插件的 AWS 侧资源：metrics-server、EBS CSI（含 IAM）、按选择创建 Load Balancer Controller 的 IAM、
                      WAF WebACL、ExternalDNS（IAM 只限所选的 Route 53 托管区域）
                    + 可观测性栈（启用时）：日志组、面板、告警、SNS
-     kubeconfig    写到 ~/.qwenctl/<name>/kubeconfig（不覆盖客户自己的 ~/.kube/config）
+     kubeconfig    写到 ~/.inferctl/<name>/kubeconfig（不覆盖客户自己的 ~/.kube/config）
      karpenter     helm 安装 karpenter-crd + karpenter（跑在系统节点上）
      nodepools     kubectl 创建 EC2NodeClass / NodePool：通用 CPU + 每个 GPU profile 一个；
                    启用同 AZ 模式时多一个 general-near-gpu
@@ -70,8 +70,8 @@
   ⑤ 后续阶段（待实现）：网关、可观测性的 Grafana 模式、镜像预缓存
 ```
 
-- **断线或失败**：CloudFormation 的变更会继续在服务端执行。重新打开 CloudShell 后运行 `./qwenctl deploy --resume`，用保存的配置从第一个未完成的阶段继续，不会再提问。
-- **更新**：`./qwenctl deploy --update` 用保存的配置重新执行所有阶段，不再提问（升级交付包后使用）。旧版本保存的配置缺少的派生字段会自动补上，客户的选择保持不变。
+- **断线或失败**：CloudFormation 的变更会继续在服务端执行。重新打开 CloudShell 后运行 `./inferctl deploy --resume`，用保存的配置从第一个未完成的阶段继续，不会再提问。
+- **更新**：`./inferctl deploy --update` 用保存的配置重新执行所有阶段，不再提问（升级交付包后使用）。旧版本保存的配置缺少的派生字段会自动补上，客户的选择保持不变。
 - **自动化**：`--yes` 只用默认值生成配置，不会部署；要一次完成部署，用 `--yes --approve`。`--plan` 只生成配置。配置保存之后（不管是 `--plan`、`--yes` 还是部署过），再运行 `deploy` 会被拒绝，以免覆盖保存的回答；部署或继续部署保存的配置用 `--resume`。
 
 ### 1.3 权限和安全
@@ -82,18 +82,18 @@
 - 所有节点（系统节点组和 Karpenter 节点）都是 IMDSv2 + hop limit 1，EBS 加密；控制面开启 audit 日志，日志组保留期按高级配置设置。
 - Karpenter 控制器角色的信任策略只允许本集群 `kube-system/karpenter` 这个 ServiceAccount 使用（Pod Identity 会话 tag）。
 - `--resume` 会重新校验保存的配置，并确认当前登录的账号和 region 与部署一致。
-- 本地文件（`~/.qwenctl/` 下的配置、状态、kubeconfig、Helm values）只有本人可读写。
+- 本地文件（`~/.inferctl/` 下的配置、状态、kubeconfig、Helm values）只有本人可读写。
 - 推理服务：命名空间强制 Pod Security `baseline`；容器去掉全部 capabilities、启用 seccomp RuntimeDefault；权重同步 Job 以非 root 运行。**已知例外**：vLLM 容器暂时以 root 运行（确认镜像在非 root 下的缓存目录和 NCCL 行为后再收紧）。
 - 权重完整性：从 Hugging Face / ModelScope 同步时，逐文件对比站点公布的哈希；客户自己的权重（`s3` / `upload`）只检查格式和分片是否齐全，内容由客户负责；之后的「跳过」判断信任 S3 对象元数据。信任边界是能写模型桶的主体（集群内只有同步 Job 的角色，vLLM 只读；账号里有这个桶写权限的人也算）。模型桶开启了版本控制，被覆盖的旧版本保留 7 天，7 天内可以回滚。
-- 编译缓存（S3 `compile-cache/`，torch.compile / Inductor / Triton 产物）：**里面有生成的代码**，被投毒等于在之后所有 vLLM Pod 里执行代码，而且会一直持续（新节点、重启都会加载）。所以 vLLM 的角色对它**只读**，只有部署者（qwenctl 用 CloudShell 里的凭证）在 serving 阶段写入：从刚就绪的 Pod 打包，校验压缩包（只能是普通文件和目录、不能指向目录外、数量和大小有上限），用条件写入（不覆盖已有缓存）上传。key 按配置计算（镜像 digest、模型 revision、profile、vLLM 参数），不信任 Pod 上可改的 label / annotation，否则命名空间里能改 Pod 的人可以借部署者的凭证往桶里任意位置写。恢复端（initContainer）同样只放行普通文件和目录、限制大小，任何失败都退回冷编译，不会挡住启动。vLLM 镜像里是 Python 3.12.3，早于修复 tarfile `data` 过滤器绕过的 3.12.11（CVE-2025-4517 等）。这些绕过都要借助链接，恢复端拒绝所有链接，所以不受影响。模型前缀和缓存前缀不能互相包含（同步 Job 能写模型前缀）。**剩余窗口**：被保存的 Pod 在就绪后的几秒里已经开始接流量。要清掉缓存，删除 `compile-cache/<profile>/` 下的对象即可（下次冷启动重新编译，下次 `--update` 重新保存）。
-- 扩缩容：KEDA 和 Prometheus 跑在系统节点上，命名空间强制 Pod Security baseline；Prometheus 只在集群内（ClusterIP），不对外写。扩缩容指标决定 GPU 副本数（也就是成本），所以 Prometheus **只加载两个可信命名空间里的监控对象**：推理命名空间（vLLM 的 PodMonitor）和 monitoring（kube-state-metrics）。客户业务命名空间里的 PodMonitor 或者规则加载不进来，没法伪造 `vllm:*` / `kube_pod_*` 指标。只抓 KEDA 要用的指标（不装 node-exporter，不抓 kubelet、API server、CoreDNS）。KEDA 只能读自己命名空间的 Secret。Deployment 的副本数交给单独的 field manager（`qwenctl-replicas`）持有，重跑 `--update` 不会把回退 profile 从 0 重置成 1。GPU 节点总数由每个 NodePool 的 GPU 上限兜底。注意主力和回退 profile 各自最多 maxReplicas 个副本，同时打满时成本是两者之和。能在推理命名空间创建 Pod 的主体（集群管理员级别）可以造一个调度不上的 `vllm-<profile>-*` Pod 来触发回退扩容，上限仍是 maxReplicas。**生产加固待做**：chart 里的镜像改为 digest 引用或者同步到客户 ECR；用 NetworkPolicy 限制只有 KEDA 能访问 Prometheus；用 RBAC 收紧推理命名空间的写权限。
+- 编译缓存（S3 `compile-cache/`，torch.compile / Inductor / Triton 产物）：**里面有生成的代码**，被投毒等于在之后所有 vLLM Pod 里执行代码，而且会一直持续（新节点、重启都会加载）。所以 vLLM 的角色对它**只读**，只有部署者（inferctl 用 CloudShell 里的凭证）在 serving 阶段写入：从刚就绪的 Pod 打包，校验压缩包（只能是普通文件和目录、不能指向目录外、数量和大小有上限），用条件写入（不覆盖已有缓存）上传。key 按配置计算（镜像 digest、模型 revision、profile、vLLM 参数），不信任 Pod 上可改的 label / annotation，否则命名空间里能改 Pod 的人可以借部署者的凭证往桶里任意位置写。恢复端（initContainer）同样只放行普通文件和目录、限制大小，任何失败都退回冷编译，不会挡住启动。vLLM 镜像里是 Python 3.12.3，早于修复 tarfile `data` 过滤器绕过的 3.12.11（CVE-2025-4517 等）。这些绕过都要借助链接，恢复端拒绝所有链接，所以不受影响。模型前缀和缓存前缀不能互相包含（同步 Job 能写模型前缀）。**剩余窗口**：被保存的 Pod 在就绪后的几秒里已经开始接流量。要清掉缓存，删除 `compile-cache/<profile>/` 下的对象即可（下次冷启动重新编译，下次 `--update` 重新保存）。
+- 扩缩容：KEDA 和 Prometheus 跑在系统节点上，命名空间强制 Pod Security baseline；Prometheus 只在集群内（ClusterIP），不对外写。扩缩容指标决定 GPU 副本数（也就是成本），所以 Prometheus **只加载两个可信命名空间里的监控对象**：推理命名空间（vLLM 的 PodMonitor）和 monitoring（kube-state-metrics）。客户业务命名空间里的 PodMonitor 或者规则加载不进来，没法伪造 `vllm:*` / `kube_pod_*` 指标。只抓 KEDA 要用的指标（不装 node-exporter，不抓 kubelet、API server、CoreDNS）。KEDA 只能读自己命名空间的 Secret。Deployment 的副本数交给单独的 field manager（`inferctl-replicas`）持有，重跑 `--update` 不会把回退 profile 从 0 重置成 1。GPU 节点总数由每个 NodePool 的 GPU 上限兜底。注意主力和回退 profile 各自最多 maxReplicas 个副本，同时打满时成本是两者之和。能在推理命名空间创建 Pod 的主体（集群管理员级别）可以造一个调度不上的 `vllm-<profile>-*` Pod 来触发回退扩容，上限仍是 maxReplicas。**生产加固待做**：chart 里的镜像改为 digest 引用或者同步到客户 ECR；用 NetworkPolicy 限制只有 KEDA 能访问 Prometheus；用 RBAC 收紧推理命名空间的写权限。
 - vLLM 目前没有认证，Service 只在集群内（ClusterIP）。**交付客户前必须**加网关 + API Key，并开启 VPC CNI 的网络策略执行、只放行网关（计划在网关阶段完成）。
 
 ### 1.4 客户端工具
 
 | 工具 | 来源 | 校验 |
 |---|---|---|
-| kubectl v1.36.6、helm v3.22.1 | 官方下载地址，放到 `~/.qwenctl/bin/`（按版本命名，多个部署共用） | sha256 写在 `versions.json` 里（发布时确定），不从下载源现取，下载源被篡改也能发现 |
+| kubectl v1.36.6、helm v3.22.1 | 官方下载地址，放到 `~/.inferctl/bin/`（按版本命名，多个部署共用） | sha256 写在 `versions.json` 里（发布时确定），不从下载源现取，下载源被篡改也能发现 |
 | Helm chart：Karpenter 1.15.1（`oci://public.ecr.aws/karpenter`）、kube-prometheus-stack 92.17.1、KEDA 2.21.0（官方 https 仓库） | 各自的官方仓库 | 先 `helm pull`，按 `versions.json` 里的 sha256 校验 chart 包，再从本地文件安装（tag 可以被重新推送）；pull 时使用隔离的 registry 配置，避免本机残留的过期 public.ecr.aws 登录导致 403（实测遇到） |
 | CDK | 交付包里的 `infra/`（预编译的 `dist/` + `package-lock.json`） | `npm ci --ignore-scripts` 按 lock 文件安装（依赖的安装脚本会带着执行人的凭证运行，CDK 不需要） |
 
@@ -104,7 +104,7 @@
 ## 2. 交互流程
 
 ```
-$ ./qwenctl deploy
+$ ./inferctl deploy
 [1/3] 环境检查（只读）.................................... 约 20s
   ✓ 账号 123456789012 / us-east-1 / role/CustomerAdmin
   ✓ AZ: use1-az4 (us-east-1b), use1-az6 (us-east-1d)   g7e + g6e 都提供
@@ -118,7 +118,7 @@ $ ./qwenctl deploy
 [3/3] 确认
   （汇总表）首次部署约 30~40 分钟（含权重同步）
   继续？[Y/n]
-→ 开始分阶段安装（cdk-deploy → karpenter → nodepools …）；断线后运行 ./qwenctl deploy --resume
+→ 开始分阶段安装（cdk-deploy → karpenter → nodepools …）；断线后运行 ./inferctl deploy --resume
 ```
 
 > 上面是设计阶段的示意（us-east-1 的例子）。实际界面按客户所在 region 显示；问题 2（访问方式）和问题 4（可选能力）的回答**会保存，但在当前版本还不生效**（告警邮箱已生效；其余在网关阶段接入），见 §3.1 的「状态」列。
@@ -127,7 +127,7 @@ $ ./qwenctl deploy
 - **先检查再提问**。能列出选项的就不让客户手输（VPC、证书都从列表里选）。
 - **每个问题都有默认值**，客户全部按回车也能部署成功。
 - **涉及成本的问题当场显示金额**。
-- 第一次的回答会保存下来。之后用 `./qwenctl deploy --update` 或 `--resume`，不会再问任何问题。对已有部署再运行不带参数的 `deploy` 或 `deploy --yes` 会被拒绝，以免覆盖保存的回答（[04 §5.1](04-architecture-and-operations.md#51-部署续跑更新)）。
+- 第一次的回答会保存下来。之后用 `./inferctl deploy --update` 或 `--resume`，不会再问任何问题。对已有部署再运行不带参数的 `deploy` 或 `deploy --yes` 会被拒绝，以免覆盖保存的回答（[04 §5.1](04-architecture-and-operations.md#51-部署续跑更新)）。
 
 ---
 
@@ -164,7 +164,7 @@ $ ./qwenctl deploy
 
 ### 3.3 高级配置（`config.yaml`，全部可选，不写就用默认值）
 
-> 下面每一项都会被校验，写错会直接报错。但其中一部分在当前版本**还没有接入，填了也不生效**，已在注释里标为「（未生效）」。部署后要修改，改 `~/.qwenctl/<name>/config.json` 里的 `advanced` 部分，再运行 `./qwenctl deploy --update`（见 [04 §4.8](04-architecture-and-operations.md#48-可以调的参数)）。
+> 下面每一项都会被校验，写错会直接报错。但其中一部分在当前版本**还没有接入，填了也不生效**，已在注释里标为「（未生效）」。部署后要修改，改 `~/.inferctl/<name>/config.json` 里的 `advanced` 部分，再运行 `./inferctl deploy --update`（见 [04 §4.8](04-architecture-and-operations.md#48-可以调的参数)）。
 
 ```yaml
 model:                               # 用哪个模型、权重从哪里来，见 04 §5.9
@@ -181,7 +181,7 @@ serving:
   max_num_seqs: 128                  # 单副本最大并发序列（和 GPU profile 的上限取较小者）
   extra_args: []                     # 额外的 vLLM 参数，例如 ["--reasoning-parser=qwen3"]
 scaling:
-  c_sla: {}                          # key 是 GPU profile 名（如 g7e-1gpu: 40）；为空时用内置的占位值。压测后手工写入实测值（qwenctl tune 未实现）
+  c_sla: {}                          # key 是 GPU profile 名（如 g7e-1gpu: 40）；为空时用内置的占位值。压测后手工写入实测值（inferctl tune 未实现）
   target_utilization: 0.65
   waiting_threshold: 4
   kv_cache_threshold: 0.8            # （未生效：KV 使用率触发器还没有接入）
@@ -219,7 +219,7 @@ cdk:
 ### 3.4 锁定，不开放修改（`versions.json`）
 
 - K8s 1.36、EKS add-on、Bottlerocket v1.68.1、kubectl / helm、各 Helm chart（Karpenter、kube-prometheus-stack、KEDA）的版本和 sha256，vLLM `v0.32.0` 的镜像 digest，模型 revision
-- **GPU profile**（`cli/qwenctl/catalog.py`）：每种 GPU 机型对应的 TP 大小、每节点副本数、NodePool weight，详见 [01 §2.3](01-architecture-design.md#23-马来西亚ap-southeast-5实测2026-11-03)
+- **GPU profile**（`cli/inferctl/catalog.py`）：每种 GPU 机型对应的 TP 大小、每节点副本数、NodePool weight，详见 [01 §2.3](01-architecture-design.md#23-马来西亚ap-southeast-5实测2026-11-03)
 - 节点分层：系统节点（托管节点组，带 `CriticalAddonsOnly` 污点）、通用 CPU 节点（不带污点）、GPU 节点（带 `nvidia.com/gpu` 污点），见 [01 §3.1](01-architecture-design.md#31-节点分层gpu-推理和客户业务共用一个集群)
 - IAM 策略、安全组规则、加密、S3 Block Public Access、IMDSv2
 - 不记录 prompt；健康检查参数和优雅下线参数
@@ -279,7 +279,7 @@ cdk:
 
 - 规则：本 region 有 AMG 且客户已启用 IdC → Grafana 模式；否则 → CloudWatch 模式。
 - **马来西亚没有 AMG**，所以默认是 CloudWatch 模式。以后切 Grafana 的方案待定（01 §13 第 8 条）：在新加坡建 AMG 跨 region 查询，或者在集群内自建 Grafana。
-- 两种模式的**采集层完全一样**，只有展示层不同。设计上，CloudWatch 模式切到 Grafana 只需要 `qwenctl observability grafana`（命令还没有实现），只往上加组件，不重建集群，也不中断推理。
+- 两种模式的**采集层完全一样**，只有展示层不同。设计上，CloudWatch 模式切到 Grafana 只需要 `inferctl observability grafana`（命令还没有实现），只往上加组件，不重建集群，也不中断推理。
 - 详细设计（两种模式的组件对比、告警怎么落地、切换步骤、切换的代价）见 [02 §1.2](02-observability-design.md#12-展示层两种模式2026-11-03-确认)。
 
 ---
@@ -325,12 +325,12 @@ cdk:
 
 | 内容 | 位置 | 说明 |
 |---|---|---|
-| 完整配置（交互回答和 `config.yaml` 合并后的结果） | `~/.qwenctl/<name>/config.json` | **只有这一份**，`--resume` / `--update` 都靠它。请自行备份（[04 §5.1](04-architecture-and-operations.md#51-部署续跑更新)） |
-| 部署进度 | `~/.qwenctl/<name>/state.json` | 丢了也没关系，`--update` 会重新执行所有阶段 |
-| kubeconfig、Helm values、chart 缓存 | `~/.qwenctl/<name>/`、`~/.qwenctl/charts/` | 只有本人可读写 |
+| 完整配置（交互回答和 `config.yaml` 合并后的结果） | `~/.inferctl/<name>/config.json` | **只有这一份**，`--resume` / `--update` 都靠它。请自行备份（[04 §5.1](04-architecture-and-operations.md#51-部署续跑更新)） |
+| 部署进度 | `~/.inferctl/<name>/state.json` | 丢了也没关系，`--update` 会重新执行所有阶段 |
+| kubeconfig、Helm values、chart 缓存 | `~/.inferctl/<name>/`、`~/.inferctl/charts/` | 只有本人可读写 |
 | AWS 资源 | CloudFormation 栈 `<name>-network` / `-eks` / `-serving` / `-observability` | 栈的输出（桶名等）每次都从 CloudFormation 读取 |
 
-**计划中**：配置存到 artifacts 桶 `config/<name>.yaml`（开启版本控制，换一个人的 CloudShell 也能读到），快照 ID 等存到 SSM Parameter Store `/<name>/...`，API Key 存 Secrets Manager（`qwenctl status` 只显示获取命令，不打印明文）。届时本地只是缓存。
+**计划中**：配置存到 artifacts 桶 `config/<name>.yaml`（开启版本控制，换一个人的 CloudShell 也能读到），快照 ID 等存到 SSM Parameter Store `/<name>/...`，API Key 存 Secrets Manager（`inferctl status` 只显示获取命令，不打印明文）。届时本地只是缓存。
 
 ---
 
@@ -338,19 +338,19 @@ cdk:
 
 | 部分 | 状态 | 位置 |
 |---|---|---|
-| `qwenctl preflight`：环境检查（只读） | ✅ 已在 ap-southeast-5 实测 | `cli/qwenctl/preflight.py`、`aws_gateway.py` |
-| `qwenctl deploy`：4 个问题 + 确认页 + 保存配置 | ✅ | `cli/qwenctl/questions.py`、`render.py`、`store.py` |
-| 部署配置契约（Python → CDK） | ✅ zod 校验 + 契约测试 | `cli/qwenctl/models.py`、`infra/lib/config.ts`、`infra/test/contract.test.ts` |
+| `inferctl preflight`：环境检查（只读） | ✅ 已在 ap-southeast-5 实测 | `cli/inferctl/preflight.py`、`aws_gateway.py` |
+| `inferctl deploy`：4 个问题 + 确认页 + 保存配置 | ✅ | `cli/inferctl/questions.py`、`render.py`、`store.py` |
+| 部署配置契约（Python → CDK） | ✅ zod 校验 + 契约测试 | `cli/inferctl/models.py`、`infra/lib/config.ts`、`infra/test/contract.test.ts` |
 | CDK 网络栈（新建 / 现有 VPC + 终端节点） | ✅ 新建 VPC 已真实部署；现有 VPC 只有单元测试 | `infra/lib/network-stack.ts` |
 | CDK EKS 栈（集群 1.36、系统节点组、核心 add-on、Karpenter IAM 和中断队列） | ✅ 已真实部署 | `infra/lib/eks-stack.ts`、`karpenter-iam.ts` |
-| 客户端安装流程（13 个阶段、断点续跑、锁定版本工具） | ✅ 已真实部署 | `cli/qwenctl/installer.py`、`toolchain.py`、`manifests.py` |
-| 推理服务层：模型桶 + Pod Identity，权重同步 Job，每个 GPU profile 一个 vLLM Deployment（S3 流式加载） | ✅ 已真实部署 | `infra/lib/serving-stack.ts`、`cli/qwenctl/serving.py`、`assets/model_sync.py` |
-| 弹性伸缩：集群内 Prometheus + KEDA，主力按负载扩缩容，主力没货时自动回退 | ✅ 已真实部署（按负载扩缩容还没有压测） | `cli/qwenctl/addons.py`、`autoscaling.py` |
-| 冷启动：GPU 节点 NVMe RAID0 + SOCI 并行拉取、编译缓存放 S3 | ✅ 已真实部署，新节点 6 分 02 秒 → 3 分 38 秒 | `cli/qwenctl/manifests.py`、`compile_cache.py`、`assets/compile_cache_restore.py` |
-| 客户 Web 应用：AWS Load Balancer Controller + WAF（可选）、ExternalDNS（可选）、metrics-server、EBS CSI + 加密 gp3 默认存储 | ✅ | `cli/qwenctl/addons.py`、`questions.py`、`infra/lib/`（集群插件和 IAM） |
-| 可观测性（CloudWatch）：日志、面板、14 个告警、K8s 事件、冷启动分段 | ✅ 已真实部署（邮件送达未测） | `infra/lib/observability-*.ts`、`cli/qwenctl/observability.py`、`assets/observer/` |
-| 模型来源：Hugging Face / ModelScope / 自己的 S3 / 自己上传 | ✅ 用小模型实测过权重准备；换模型后的推理未实测 | `cli/qwenctl/model_source.py`、`assets/model_sync.py` |
-| 应用和 GPU 优先同一个 AZ | ✅ 用临时 CPU 节点池验证过调度，没有用 GPU 节点验证 | `cli/qwenctl/placement.py`、`manifests.py` |
+| 客户端安装流程（13 个阶段、断点续跑、锁定版本工具） | ✅ 已真实部署 | `cli/inferctl/installer.py`、`toolchain.py`、`manifests.py` |
+| 推理服务层：模型桶 + Pod Identity，权重同步 Job，每个 GPU profile 一个 vLLM Deployment（S3 流式加载） | ✅ 已真实部署 | `infra/lib/serving-stack.ts`、`cli/inferctl/serving.py`、`assets/model_sync.py` |
+| 弹性伸缩：集群内 Prometheus + KEDA，主力按负载扩缩容，主力没货时自动回退 | ✅ 已真实部署（按负载扩缩容还没有压测） | `cli/inferctl/addons.py`、`autoscaling.py` |
+| 冷启动：GPU 节点 NVMe RAID0 + SOCI 并行拉取、编译缓存放 S3 | ✅ 已真实部署，新节点 6 分 02 秒 → 3 分 38 秒 | `cli/inferctl/manifests.py`、`compile_cache.py`、`assets/compile_cache_restore.py` |
+| 客户 Web 应用：AWS Load Balancer Controller + WAF（可选）、ExternalDNS（可选）、metrics-server、EBS CSI + 加密 gp3 默认存储 | ✅ | `cli/inferctl/addons.py`、`questions.py`、`infra/lib/`（集群插件和 IAM） |
+| 可观测性（CloudWatch）：日志、面板、14 个告警、K8s 事件、冷启动分段 | ✅ 已真实部署（邮件送达未测） | `infra/lib/observability-*.ts`、`cli/inferctl/observability.py`、`assets/observer/` |
+| 模型来源：Hugging Face / ModelScope / 自己的 S3 / 自己上传 | ✅ 用小模型实测过权重准备；换模型后的推理未实测 | `cli/inferctl/model_source.py`、`assets/model_sync.py` |
+| 应用和 GPU 优先同一个 AZ | ✅ 用临时 CPU 节点池验证过调度，没有用 GPU 节点验证 | `cli/inferctl/placement.py`、`manifests.py` |
 | 推理 API 网关（API Key）、NetworkPolicy、可观测性的 Grafana 模式、镜像预缓存 / ECR | ⏳（见 [06 生产上线检查清单](06-production-checklist.md)） | — |
 | `status` / `test` / `scale` / `destroy` 等命令 | ⏳ | — |
 

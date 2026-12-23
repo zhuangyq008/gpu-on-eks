@@ -10,12 +10,12 @@
 | §3 / §6 入口：WAF → ALB → Envoy AI Gateway（API Key、负载感知路由、背压）；SQS 异步通道；Bedrock 溢出 | **尚未实现**。服务只在集群内（ClusterIP），没有认证。马来西亚没有可用的 Bedrock 模型，溢出不可用 |
 | §3 指标：Prometheus remote_write → AMP → AMG；ADOT；DCGM Exporter | CloudWatch 模式：observer 把关键指标写入 CloudWatch，配面板和告警；日志用 Fluent Bit；GPU 指标用 DCGM Exporter（[04 §6](04-architecture-and-operations.md#6-可观测性如何使用)）。AMP / AMG、ADOT、trace 未实现 |
 | §4.2 (1) 镜像：同步到 ECR + EBS 快照预缓存 | 改为 GPU 节点本地 NVMe（RAID0）+ SOCI 并行拉取，镜像仍从 Docker Hub 拉取：89 s → 52 s。ECR 和 EBS 快照待评估 |
-| §4.2 (3) 编译缓存：CI 在每种 GPU 上预热后上传 | 改为部署时由 qwenctl 从首个就绪副本保存到 S3（部署者凭证写入，vLLM 只读），之后的副本用 initContainer 恢复：引擎初始化 139 s → 25 s |
+| §4.2 (3) 编译缓存：CI 在每种 GPU 上预热后上传 | 改为部署时由 inferctl 从首个就绪副本保存到 S3（部署者凭证写入，vLLM 只读），之后的副本用 initContainer 恢复：引擎初始化 139 s → 25 s |
 | §4.2 (5) 常驻副本用 ODCR | GPU NodePool 的容量类型允许了 `reserved`，环境检查会提示已有的 ODCR；但 EC2NodeClass 没有配置容量预留选择器，**Karpenter 目前不会主动指定或优先使用 ODCR**（open 类型是否被 EC2 自动套用未验证） |
 | §0 / §7.1 关闭 thinking、限制图片像素；§8 `--allowed-media-domains` 防 SSRF | 都还没有在服务端实现：thinking 靠客户端在请求里关闭；图片像素没有限制；vLLM 可以拉取任意 URL 的图片。计划在网关阶段统一处理 |
 | §3 每个 profile 的副本由网关按负载路由 | 所有 profile 共用一个 Service、随机分发，客户端要按最小的上限发请求（[04 §1.3](04-architecture-and-operations.md#13-推理服务)） |
 | §5.3 扩缩容信号：负载、排队、KV 使用率、SQS、cron | 实现了负载和排队两个触发器，另加「主力 Pod 调度不上」触发回退（[04 §4](04-architecture-and-operations.md#4-弹性伸缩keda--karpenter)）。KV、SQS、cron 未实现 |
-| §7 配置示例 | 是设计阶段的示例，**不是实际生成的配置**。实际要点见 04 §1.3 和 §4，完整清单由 `cli/qwenctl/` 生成 |
+| §7 配置示例 | 是设计阶段的示例，**不是实际生成的配置**。实际要点见 04 §1.3 和 §4，完整清单由 `cli/inferctl/` 生成 |
 | §4.1 冷启动目标：新节点 ≤ 3 分钟 | 实测 3 分 38 秒（基线 6 分 02 秒），见下表「实测」列
 
 ---
@@ -33,7 +33,7 @@
 | 削峰 | 同步走网关做负载感知路由 + 背压；能异步的走 SQS；可选溢出到 Bedrock `qwen3-vl-235b-a22b` |
 | 可用区 | **2 个 AZ**，部署时按 GPU 机型在哪些 AZ 提供自动选择（马来西亚实测结果：apse5-az1 + apse5-az2） |
 | 非 GPU 业务 | 集群同时承载客户的普通业务：系统节点（托管节点组，带污点）+ 通用 CPU 节点池（Karpenter，不带污点）+ GPU 节点池（带 `nvidia.com/gpu` 污点），三者隔离（§3.1） |
-| 交付 | 客户在 CloudShell（或跳板机）运行 `qwenctl`，回答 4 个问题；AWS 资源走 CDK → CloudFormation，集群内组件由客户端 helm/kubectl 安装（见 [03](03-deployment-parameters.md)） |
+| 交付 | 客户在 CloudShell（或跳板机）运行 `inferctl`，回答 4 个问题；AWS 资源走 CDK → CloudFormation，集群内组件由客户端 helm/kubectl 安装（见 [03](03-deployment-parameters.md)） |
 
 **核心思路**：冷启动不可能为 0，所以分四层处理——
 ① 常驻副本承接谷值 + 预留 buffer；② 用领先指标提前扩容，把冷启动藏在 buffer 里；③ 把每一段冷启动链路压到最短；④ 用队列/溢出兜住超出 buffer 的突发。
@@ -90,7 +90,7 @@ KV 估算：10 层 × 2(K/V) × 2 heads × 256 × 2 B ≈ 20 KB/token；linear a
 - 其他服务：AMP、X-Ray、CodeBuild、CloudShell、EKS 1.34~1.37 都可用；**AMG 不可用**（新加坡/悉尼/东京有）；**Bedrock 没有 Qwen3-VL**，溢出选项不可用。
 - 配额（我方账号）：G/VT 768 vCPU，标准实例 1152 vCPU。客户账号以环境检查结果为准。
 
-**GPU profile**（锁定在 `cli/qwenctl/catalog.py`）：每种机型对应一套部署参数，环境检查时按 region 的供货情况自动选择，优先级 g7e > g6e > g6-tp2。
+**GPU profile**（锁定在 `cli/inferctl/catalog.py`）：每种机型对应一套部署参数，环境检查时按 region 的供货情况自动选择，优先级 g7e > g6e > g6-tp2。
 
 | profile | 机型 | TP | 每节点副本数 | NodePool weight |
 |---|---|---|---|---|
@@ -411,7 +411,7 @@ spec:
 
 | 周 | 内容 | 交付物 |
 |---|---|---|
-| W1 | VPC/EKS/Karpenter/KEDA/观测栈（CDK TypeScript，可以参考 `awslabs/ai-on-eks` 的 inference-ready-cluster）+ `qwenctl` 交互式部署；权重上传 S3；在 g7e 和 g6e 上分别做单副本压测 | 基础环境；`C_sla`、吞吐、$/千张图 |
+| W1 | VPC/EKS/Karpenter/KEDA/观测栈（CDK TypeScript，可以参考 `awslabs/ai-on-eks` 的 inference-ready-cluster）+ `inferctl` 交互式部署；权重上传 S3；在 g7e 和 g6e 上分别做单副本压测 | 基础环境；`C_sla`、吞吐、$/千张图 |
 | W2 | 冷启动优化：EBS 快照流水线、Run:ai Streamer、compile 缓存；逐段测出「默认 vs 优化」 | 冷启动分段对比报告 |
 | W3 | 弹性：KEDA 策略、网关、负载感知路由；跑阶跃、尖刺、锯齿三种流量模型的压测并调参 | 扩缩容曲线 + SLA 达标率 |
 | W4 | 异步通道 +（可选）Bedrock 溢出；Qwen3.6 对比评测；Demo 和交付文档 | Demo、方案 PPT、成本模型 |

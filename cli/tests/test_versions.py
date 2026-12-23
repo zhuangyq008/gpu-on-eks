@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from qwenctl.versions import VersionsError, load_versions
+from inferctl.versions import VersionsError, load_versions
 
 
 def test_repository_versions_file_is_complete():

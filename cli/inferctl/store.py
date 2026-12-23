@@ -1,4 +1,4 @@
-"""把部署配置保存到本地（~/.qwenctl/<name>/config.json，CloudShell 会跨会话保留）。"""
+"""把部署配置保存到本地（~/.inferctl/<name>/config.json，CloudShell 会跨会话保留）。"""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def save_config(config: DeploymentConfig, path: Optional[str] = None) -> str:
     directory = os.path.dirname(target)
     os.makedirs(directory, mode=0o700, exist_ok=True)
     payload = json.dumps(config.to_dict(), ensure_ascii=False, indent=2) + "\n"
-    fd, tmp = tempfile.mkstemp(prefix=".qwenctl-", suffix=".json", dir=directory)  # 权限 0600
+    fd, tmp = tempfile.mkstemp(prefix=".inferctl-", suffix=".json", dir=directory)  # 权限 0600
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(payload)

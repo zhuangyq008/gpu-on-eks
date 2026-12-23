@@ -52,7 +52,7 @@ describe('EKS 栈', () => {
       InstanceTypes: ['m7g.large'],
       CapacityType: 'ON_DEMAND',
       ScalingConfig: { MinSize: 2, DesiredSize: 2, MaxSize: 3 },
-      Labels: { 'qwenctl/node-role': 'system' },
+      Labels: { 'inferctl/node-role': 'system' },
       Taints: [{ Key: 'CriticalAddonsOnly', Value: 'true', Effect: 'NO_SCHEDULE' }],
     });
   });
@@ -141,7 +141,7 @@ describe('EKS 栈', () => {
     template.resourceCountIs('AWS::Events::Rule', 5);
   });
 
-  test('输出 qwenctl 安装阶段需要的值', () => {
+  test('输出 inferctl 安装阶段需要的值', () => {
     for (const key of [
       'ClusterName',
       'ClusterSecurityGroupId',
@@ -210,7 +210,7 @@ describe('EKS 栈可选项', () => {
     expect(() => buildStacks(new cdk.App(), fixture(), broken)).toThrow(/缺少 EKS add-on coredns/);
   });
 
-  test('VpcId 输出：现有 VPC 时就是配置里的 vpcId（qwenctl 装 Load Balancer Controller 用）', () => {
+  test('VpcId 输出：现有 VPC 时就是配置里的 vpcId（inferctl 装 Load Balancer Controller 用）', () => {
     const existing = withOverrides(fixture(), {
       network: {
         mode: 'existing',

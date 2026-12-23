@@ -1,12 +1,12 @@
 /**
- * observer 写入的自定义指标（名字和 cli/qwenctl/assets/observer/metrics.py 一致，契约测试会对比）。
+ * observer 写入的自定义指标（名字和 cli/inferctl/assets/observer/metrics.py 一致，契约测试会对比）。
  * 维度只有部署名（和 GPU profile），不带 Pod 名：Pod 名一直在变，指标数量和费用会一直涨。
  */
 import * as cdk from 'aws-cdk-lib';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import { DeploymentConfig } from './config';
 
-export const METRIC_NAMESPACE = 'QwenVL';
+export const METRIC_NAMESPACE = 'Inferctl';
 
 export const METRICS = [
   'ObserverHeartbeat',

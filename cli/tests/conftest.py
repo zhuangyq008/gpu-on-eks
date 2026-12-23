@@ -8,9 +8,9 @@ from typing import Callable, Dict, FrozenSet, List, Optional, Sequence, Tuple
 
 import pytest
 
-from qwenctl.az_select import Zone
-from qwenctl.console import Console
-from qwenctl.gateway import (
+from inferctl.az_select import Zone
+from inferctl.console import Console
+from inferctl.gateway import (
     CapacityReservation,
     Certificate,
     EndpointServices,
@@ -18,7 +18,7 @@ from qwenctl.gateway import (
     HostedZone,
     VpcDns,
 )
-from qwenctl.network import RouteTable, Subnet, Vpc
+from inferctl.network import RouteTable, Subnet, Vpc
 
 MY_ZONES = (
     Zone("apse5-az1", "ap-southeast-5a"),
@@ -203,11 +203,11 @@ def _forbid_real_install(monkeypatch: pytest.MonkeyPatch) -> None:
     def boom(request: object) -> None:
         raise AssertionError("测试不允许执行真实的部署（请传入 install=...）")
 
-    monkeypatch.setattr("qwenctl.cli._default_install", boom)
+    monkeypatch.setattr("inferctl.cli._default_install", boom)
 
 
 class RecordingInstall:
-    """记录 qwenctl 交给安装流程的请求。"""
+    """记录 inferctl 交给安装流程的请求。"""
 
     def __init__(self, error: Optional[Exception] = None) -> None:
         self.requests: List[object] = []
@@ -221,5 +221,5 @@ class RecordingInstall:
 
 @pytest.fixture(autouse=True)
 def _isolated_home(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
-    """测试不能读写开发机上真实的 ~/.qwenctl（里面可能是正在运行的部署的配置）。"""
+    """测试不能读写开发机上真实的 ~/.inferctl（里面可能是正在运行的部署的配置）。"""
     monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))

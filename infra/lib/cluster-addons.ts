@@ -5,7 +5,7 @@
  *
  * configurationValues 的字段按 `aws eks describe-addon-configuration` 返回的 schema 核对过（版本见 versions.json），
  * 这些 schema 都是 additionalProperties: false，写了不存在的字段 EKS 会拒绝创建 add-on。
- * 加密的 gp3 默认 StorageClass 由 qwenctl 创建（cli/qwenctl/addons.py），这里不开 add-on 自带的 defaultStorageClass。
+ * 加密的 gp3 默认 StorageClass 由 inferctl 创建（cli/inferctl/addons.py），这里不开 add-on 自带的 defaultStorageClass。
  */
 import * as cdk from 'aws-cdk-lib';
 import * as eks from 'aws-cdk-lib/aws-eks';

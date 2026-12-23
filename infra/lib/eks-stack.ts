@@ -3,7 +3,7 @@
  * 以及客户 Web 应用用的集群插件（metrics-server、EBS CSI、可选的 Load Balancer Controller IAM + WAF、ExternalDNS）。
  *
  * 全部用 CloudFormation 原生资源（AWS::EKS::*），不用 CDK 的 kubectl Lambda 自定义资源。
- * 集群内的组件（Karpenter、KEDA 等 Helm chart）由执行 qwenctl 的客户端安装（docs/03 §1）。
+ * 集群内的组件（Karpenter、KEDA 等 Helm chart）由执行 inferctl 的客户端安装（docs/03 §1）。
  */
 import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
@@ -17,7 +17,7 @@ import { KarpenterIam } from './karpenter-iam';
 import { LoadBalancerController } from './load-balancer-controller';
 import { ADDONS_AFTER_NODES, ADDONS_BEFORE_NODES, Versions, addonVersion } from './versions';
 
-export const SYSTEM_NODE_LABEL = 'qwenctl/node-role';
+export const SYSTEM_NODE_LABEL = 'inferctl/node-role';
 const SYSTEM_TAINT_KEY = 'CriticalAddonsOnly';
 /** 系统节点组带 CriticalAddonsOnly 污点，插件要按这个 nodeSelector + 容忍才能调度上去 */
 const SYSTEM_PLACEMENT: SystemPlacement = {
@@ -84,7 +84,7 @@ export class EksStack extends cdk.Stack {
       KarpenterNodeRoleName: this.karpenter.nodeRole.roleName,
       KarpenterInterruptionQueueName: this.karpenter.interruptionQueue.queueName,
       PrivateSubnetIds: privateSubnetIds.join(','),
-      // 节点的 IMDS hop limit 是 1，qwenctl 装 Load Balancer Controller 时要显式传 vpcId
+      // 节点的 IMDS hop limit 是 1，inferctl 装 Load Balancer Controller 时要显式传 vpcId
       VpcId: vpc.vpcId,
       // 客户在 Ingress 上用注解 alb.ingress.kubernetes.io/wafv2-acl-arn 挂载
       ...(this.loadBalancerController ? { WebAclArn: this.loadBalancerController.webAcl.attrArn } : {}),
@@ -113,7 +113,7 @@ function createCluster(
     resourcesVpcConfig: {
       subnetIds,
       endpointPrivateAccess: true,
-      // 默认同时开公网端点（IAM 认证），CloudShell 才能执行 kubectl/helm；private 时需要在 VPC 内运行 qwenctl
+      // 默认同时开公网端点（IAM 认证），CloudShell 才能执行 kubectl/helm；private 时需要在 VPC 内运行 inferctl
       endpointPublicAccess: config.advanced.network.eks_endpoint === 'public-and-private',
     },
     accessConfig: {

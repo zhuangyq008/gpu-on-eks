@@ -1,4 +1,4 @@
-from qwenctl.network import (
+from inferctl.network import (
     ISOLATED,
     MIN_FREE_IPS,
     PRIVATE,

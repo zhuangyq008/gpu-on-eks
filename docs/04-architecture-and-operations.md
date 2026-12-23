@@ -4,8 +4,8 @@
 > 本文描述**已经实现**的架构和用法，大部分在 ap-southeast-5 验证过，没有实测的地方会注明。设计目标和取舍见 [01 方案设计](01-architecture-design.md)，测试数据见 [05 测试报告](05-test-report.md)。
 > 文中命令默认部署名为 `qwen-vl`，region 用 CloudShell 当前的 region。执行前先设置：
 > ```bash
-> export KUBECONFIG=~/.qwenctl/qwen-vl/kubeconfig          # 部署完成时 qwenctl 会提示
-> alias kubectl=~/.qwenctl/bin/kubectl-v1.36.6              # 可选：用和部署时相同版本的 kubectl
+> export KUBECONFIG=~/.inferctl/qwen-vl/kubeconfig          # 部署完成时 inferctl 会提示
+> alias kubectl=~/.inferctl/bin/kubectl-v1.36.6              # 可选：用和部署时相同版本的 kubectl
 > ```
 
 ---
@@ -14,7 +14,7 @@
 
 | 能力 | 状态 | 说明 |
 |---|---|---|
-| CloudShell 交互式部署（4 个问题），断线续跑，用保存的配置更新 | ✅ | `./qwenctl deploy`、`--resume`、`--update`（§5.1） |
+| CloudShell 交互式部署（4 个问题），断线续跑，用保存的配置更新 | ✅ | `./inferctl deploy`、`--resume`、`--update`（§5.1） |
 | 网络、EKS、Karpenter、通用 CPU 节点池、GPU 节点池 | ✅ | CloudFormation 4 个栈（可观测性可选） + 客户端 helm / kubectl（§1） |
 | 模型权重放进客户自己的 S3；来源可选 Hugging Face / ModelScope / 自己的 S3 / 自己上传 | ✅ | 一次性，之后自动跳过（§5.9） |
 | vLLM 推理服务（每个 GPU 机型一个 Deployment） | ✅ | OpenAI 兼容 API，**目前只能在集群内访问，没有认证**（§5.2） |
@@ -37,7 +37,7 @@
 ```mermaid
 flowchart LR
   subgraph Client["客户端（CloudShell 或跳板机）"]
-    Q[qwenctl]
+    Q[inferctl]
   end
   subgraph AWS["客户 AWS 账号 / 一个 region / 2 个 AZ"]
     CFN[CloudFormation<br/>network / eks / serving / observability 栈]
@@ -83,9 +83,9 @@ flowchart LR
 | Helm（kube-system，选了 Web 应用入口时） | AWS Load Balancer Controller 3.6.2（2 副本、PDB，跑在系统节点；IAM 在 EKS 栈里，以上游策略为基础按 region / 账号 / VPC 收紧）；WAF WebACL 在 EKS 栈里 |
 | K8s（集群级，插件） | 默认 StorageClass `gp3`（加密）；选了 Web 应用入口时有 IngressClass `alb` |
 | K8s（集群级） | EC2NodeClass `general`、`gpu`；NodePool `general`、`gpu-<profile>`；启用同 AZ 模式时还有 `general-near-gpu` |
-| K8s（命名空间 `qwenctl-observability`，启用可观测性时） | Fluent Bit（DaemonSet）、observer（Deployment）、dcgm-exporter（只在 GPU 节点）；另外在 `monitoring` 里有 Karpenter 和 GPU 指标的 ServiceMonitor / PodMonitor |
+| K8s（命名空间 `inferctl-observability`，启用可观测性时） | Fluent Bit（DaemonSet）、observer（Deployment）、dcgm-exporter（只在 GPU 节点）；另外在 `monitoring` 里有 Karpenter 和 GPU 指标的 ServiceMonitor / PodMonitor |
 | K8s（命名空间 `qwen-vl`） | Deployment `vllm-<profile>`、Service `qwen-vl`、ScaledObject `vllm-<profile>`、PodMonitor `vllm`、权重同步 Job、编译缓存恢复脚本 ConfigMap |
-| 客户端 `~/.qwenctl/qwen-vl/` | 部署配置 `config.json`、进度 `state.json`、kubeconfig、Helm values（只有本人可读写）。**这是更新和续跑用的唯一一份配置，请备份**（§5.1） |
+| 客户端 `~/.inferctl/qwen-vl/` | 部署配置 `config.json`、进度 `state.json`、kubeconfig、Helm values（只有本人可读写）。**这是更新和续跑用的唯一一份配置，请备份**（§5.1） |
 
 所有版本都锁定在仓库根目录的 `versions.json`：工具和 chart 带 sha256，vLLM 镜像按 digest，默认模型按 revision。用哪个模型在部署配置里选（§5.9）。
 
@@ -169,7 +169,7 @@ sequenceDiagram
 
 ### 3.2 编译缓存的生命周期
 
-1. **首次部署**：第一个副本从头编译（多 90 s 左右）。`serving` 阶段等到它就绪后，qwenctl 用部署者自己的凭证，把它的缓存打包上传到 `s3://<模型桶>/compile-cache/<profile>/<key>/`。
+1. **首次部署**：第一个副本从头编译（多 90 s 左右）。`serving` 阶段等到它就绪后，inferctl 用部署者自己的凭证，把它的缓存打包上传到 `s3://<模型桶>/compile-cache/<profile>/<key>/`。
 2. **之后每个新副本**：initContainer 先把缓存恢复到本地，vLLM 直接加载。
 3. **key** 由镜像 digest、模型 revision、profile 和 vLLM 参数一起计算。升级 vLLM、换模型、改参数（例如 `max_model_len`）都会得到新的 key。新 key 的第一个副本会重新编译，下次 `--update` 时再保存。
 4. **回退机型的缓存**：只有部署时回退机型恰好有就绪副本，才会保存它的缓存。否则回退副本第一次扩出时会冷编译（多约 90 s），等下次 `--update` 时再补上。
@@ -201,7 +201,7 @@ flowchart LR
 
 - **Pod 层（KEDA → HPA）**：决定每个 profile 要几个副本。KEDA 只看 vLLM 自己的负载指标，不看 GPU 利用率：低负载时 GPU 利用率也可能很高，反映不出真实的饱和度。
 - **节点层（Karpenter）**：Pod 调度不上时，按 NodePool 的机型、AZ、上限拉起节点；节点空了以后回收。Karpenter 直接调 EC2，不经过 Auto Scaling Group。
-- 两层都由 qwenctl 生成配置，客户不需要手写 YAML。
+- 两层都由 inferctl 生成配置，客户不需要手写 YAML。
 
 ### 4.2 GPU profile 和 NodePool
 
@@ -213,7 +213,7 @@ flowchart LR
 > **容量预留（ODCR）**：NodePool 的容量类型里允许了 `reserved`，但 EC2NodeClass 还没有配置容量预留选择器（`capacityReservationSelectorTerms`），**所以 Karpenter 目前不会主动指定或优先使用 ODCR**。open 类型的 ODCR 能不能被 EC2 自动套用，没有验证。购买 ODCR 之前请先确认这项支持已经上线（计划中）。
 
 - GPU 节点的容器镜像和 Pod 临时存储（emptyDir）都在本地 NVMe 实例存储上，由 Nitro 硬件加密，**不受客户 CMK 约束**；EBS 数据盘仍按配置加密。有「落盘数据都要用 CMK」合规要求的客户，需要评估这一点。
-- profile 在部署时按当前 region 的供货情况自动选择，锁定在 `cli/qwenctl/catalog.py`。别的 region 可能还有 g6e-1gpu（L40S）。
+- profile 在部署时按当前 region 的供货情况自动选择，锁定在 `cli/inferctl/catalog.py`。别的 region 可能还有 g6e-1gpu（L40S）。
 - **GPU 上限**：每个 NodePool 的 `limits.nvidia.com/gpu` = 跑满 maxReplicas 需要的 GPU 数。例如 maxReplicas = 8 时，g7e 上限是 8 卡，g6-tp2 上限是 16 卡（4 台节点）。指标异常时副本数也不会超过 maxReplicas。Karpenter 的上限是最终一致的，同时拉起多台节点时可能短暂多出一台。
 - 回收策略：`consolidationPolicy: WhenEmpty`，**只回收空节点，不会为了装箱驱逐正在推理的 Pod**。
 - **节点到期**：节点最长存活 30 天（`expireAfter: 720h`），到期后 Karpenter 强制替换，以便更新 AMI。同一批拉起的节点会差不多同时到期，副本可能一起被重建，新节点上要重新冷启动，也可能遇到 ICE。目前没有为 vLLM 配置 PodDisruptionBudget，生产环境建议在低峰期主动滚动替换（计划中）。
@@ -275,7 +275,7 @@ flowchart LR
 
 ### 4.8 可以调的参数
 
-改 `~/.qwenctl/qwen-vl/config.json` 里对应的字段，再运行 `./qwenctl deploy --update`（§5.4）。
+改 `~/.inferctl/qwen-vl/config.json` 里对应的字段，再运行 `./inferctl deploy --update`（§5.4）。
 
 | 参数 | 位置 | 默认 | 作用 |
 |---|---|---|---|
@@ -340,19 +340,19 @@ gzip ../gpu-on-eks.tar                                                          
 
 ```bash
 cd gpu-on-eks
-./qwenctl preflight                  # 只做环境检查（只读）
-./qwenctl deploy                     # 环境检查 + 4 个问题 + 确认 → 部署（首次约 30~40 分钟，含权重同步）
-./qwenctl deploy --resume            # 断线或失败后，从中断的阶段继续，不再提问
-./qwenctl deploy --update            # 用保存的配置重新执行所有阶段（升级交付包、改参数后使用）
-export KUBECONFIG=~/.qwenctl/qwen-vl/kubeconfig
+./inferctl preflight                  # 只做环境检查（只读）
+./inferctl deploy                     # 环境检查 + 4 个问题 + 确认 → 部署（首次约 30~40 分钟，含权重同步）
+./inferctl deploy --resume            # 断线或失败后，从中断的阶段继续，不再提问
+./inferctl deploy --update            # 用保存的配置重新执行所有阶段（升级交付包、改参数后使用）
+export KUBECONFIG=~/.inferctl/qwen-vl/kubeconfig
 ```
 
 - CloudShell 空闲 20~30 分钟会断开，但 CloudFormation 会在服务端继续执行。重新打开后运行 `--resume` 即可。
-- **已经部署过的，只用 `--resume` 或 `--update`**。对已有部署再次运行不带这两个参数的 `deploy`（包括 `--yes`），qwenctl 会直接拒绝：重新提问会覆盖保存的 `config.json`。只想看看新的配置，可以用 `--plan --output <另一个路径>`。
-- **备份 `~/.qwenctl/qwen-vl/config.json`**：这是更新和续跑用的唯一一份配置。CloudShell 的 home 目录虽然会保留，但只有 1 GB、只属于当前用户，而且 **120 天没有使用 CloudShell 就会被清除**。
+- **已经部署过的，只用 `--resume` 或 `--update`**。对已有部署再次运行不带这两个参数的 `deploy`（包括 `--yes`），inferctl 会直接拒绝：重新提问会覆盖保存的 `config.json`。只想看看新的配置，可以用 `--plan --output <另一个路径>`。
+- **备份 `~/.inferctl/qwen-vl/config.json`**：这是更新和续跑用的唯一一份配置。CloudShell 的 home 目录虽然会保留，但只有 1 GB、只属于当前用户，而且 **120 天没有使用 CloudShell 就会被清除**。
 - **换一个人或换一台机器操作**：
   1. 把交付包和 `config.json` 复制到对方的同一路径下。
-  2. 集群只给部署者的 IAM 角色和 `advanced.compliance.extra_admin_role_arns` 里的角色授了访问权限。所以对方如果用的是另一个 IAM 角色，先把自己的角色 ARN 加进 `config.json` 的 `advanced.compliance.extra_admin_role_arns`，再运行 `./qwenctl deploy --update`。第 3 阶段（CloudFormation）会先给这个角色建好集群访问权限，之后的阶段就能用了。这一步还没有实测。
+  2. 集群只给部署者的 IAM 角色和 `advanced.compliance.extra_admin_role_arns` 里的角色授了访问权限。所以对方如果用的是另一个 IAM 角色，先把自己的角色 ARN 加进 `config.json` 的 `advanced.compliance.extra_admin_role_arns`，再运行 `./inferctl deploy --update`。第 3 阶段（CloudFormation）会先给这个角色建好集群访问权限，之后的阶段就能用了。这一步还没有实测。
 
 ### 5.2 调用推理服务
 
@@ -398,8 +398,8 @@ kubectl get nodeclaims -w        # 可以看到 Karpenter 拉起通用节点
 
 ### 5.4 调整副本范围、扩缩容参数（`scale` 命令上线前的临时做法）
 
-1. 编辑 `~/.qwenctl/qwen-vl/config.json`：`gpu.minReplicas` / `gpu.maxReplicas`，或者 `advanced.scaling.*`（§4.8）。
-2. 运行 `./qwenctl deploy --update`。qwenctl 会重新校验配置，然后更新 NodePool 的 GPU 上限和 ScaledObject，正在服务的副本不会重启。
+1. 编辑 `~/.inferctl/qwen-vl/config.json`：`gpu.minReplicas` / `gpu.maxReplicas`，或者 `advanced.scaling.*`（§4.8）。
+2. 运行 `./inferctl deploy --update`。inferctl 会重新校验配置，然后更新 NodePool 的 GPU 上限和 ScaledObject，正在服务的副本不会重启。
 3. 注意：这样改**不会重新检查 G/VT 配额**。调大 maxReplicas 之前，请先在 Service Quotas 里确认配额够用。
 
 ### 5.5 暂停 / 恢复 GPU（不用的时候省钱）
@@ -417,7 +417,7 @@ kubectl -n qwen-vl annotate scaledobject --all autoscaling.keda.sh/paused-replic
 kubectl get nodeclaims
 ```
 
-暂停期间，`./qwenctl deploy --update` 的最后一个阶段会一直等不到就绪的副本，最多等 25 分钟后给出提示（不算失败）。所以暂停时尽量不要做更新。
+暂停期间，`./inferctl deploy --update` 的最后一个阶段会一直等不到就绪的副本，最多等 25 分钟后给出提示（不算失败）。所以暂停时尽量不要做更新。
 
 ### 5.6 清理环境（`destroy` 命令上线前的临时做法）
 
@@ -430,8 +430,8 @@ Karpenter 拉起的实例、它为节点创建的 instance profile，都不在 C
 ```bash
 # 准备：明确指定集群和 region，避免 kubectl 落到 CloudShell 里配置的其他集群
 NAME=qwen-vl
-export KUBECONFIG=~/.qwenctl/$NAME/kubeconfig
-REGION=$(python3 -c "import json,os;print(json.load(open(os.path.expanduser('~/.qwenctl/$NAME/config.json')))['region'])")
+export KUBECONFIG=~/.inferctl/$NAME/kubeconfig
+REGION=$(python3 -c "import json,os;print(json.load(open(os.path.expanduser('~/.inferctl/$NAME/config.json')))['region'])")
 kubectl config current-context        # 确认输出里是 cluster/$NAME，不是就停下
 kubectl get nodepools                  # 确认是要删除的节点池
 
@@ -471,14 +471,14 @@ aws cloudformation describe-stacks --region $REGION \
 - **可观测性的日志**会随 `<name>-observability` 栈一起删除，需要留档的先导出。
 - **VPC Flow Logs 的日志组**（`<name>-network-VpcFlowLogs...`）：删栈时保留，确认不需要后到 CloudWatch Logs 删除。
 - `CDKToolkit` 栈是账号级的 CDK bootstrap，其他 CDK 项目可能也在用，不要随手删除。
-- 最后删除本地的 `~/.qwenctl/qwen-vl/`。
+- 最后删除本地的 `~/.inferctl/qwen-vl/`。
 
 ### 5.7 升级交付包的注意事项
 
-新版本的交付包通过 `./qwenctl deploy --update` 升级：
+新版本的交付包通过 `./inferctl deploy --update` 升级：
 - **新功能不会自动打开**：可观测性（§6.1）在旧部署上默认关闭，把 `advanced.observability.enabled` 改成 `true` 再更新。同 AZ 放置（§4.9）和模型来源（§5.9）保持原来的行为。
-- **从 2026-12 之前的版本升级，vLLM 不会重启**（默认配置和线上对比过，没有差异）。
-- **GPU profile 的参数不会自动更新**：保存的配置里已有的 profile 参数（`cSla`、`servingLimits`、`podCpu` / `podMemory` 等）会原样保留，新版机型目录里的新值只用来补齐缺失的字段。要用新值，请对照新版的 `cli/qwenctl/catalog.py` 手动修改 `config.json`。
+- **不能升级用旧工具 `qwenctl` 部署的集群**（2026-12-23 改名之前的内部测试版本）：节点标签、命名空间、日志组和本地目录的名字都变了，强行更新会替换节点、重启 vLLM，并删掉旧日志组。`inferctl` 找不到自己保存的配置时会拒绝更新。这类集群继续用旧版本的工具管理，或者重新部署。
+- **GPU profile 的参数不会自动更新**：保存的配置里已有的 profile 参数（`cSla`、`servingLimits`、`podCpu` / `podMemory` 等）会原样保留，新版机型目录里的新值只用来补齐缺失的字段。要用新值，请对照新版的 `cli/inferctl/catalog.py` 手动修改 `config.json`。
 - **Bottlerocket 版本变化会替换全部节点**：EC2NodeClass 变了，Karpenter 会把所有节点（包括 GPU 节点）换成新 AMI 的节点。GPU 副本要在新节点上冷启动，也可能遇到 ICE，请在低峰期升级。
 - **vLLM 镜像、模型或推理参数变化**：vLLM 会滚动重启（中断说明见 §1.3）；编译缓存的 key 会变，第一个副本会重新编译，这次 `--update` 结束时自动保存新缓存。
 
@@ -549,7 +549,7 @@ kubectl -n my-app get ingress web     # ADDRESS 一栏就是 ALB 的 DNS 名，�
   - 规则命中情况在 CloudWatch 的 WAF 指标里看。上线后先观察一段时间的拦截情况，确认没有误拦。
   - ⚠️ **超过 8 KB 的请求体，WAF 只检查前 8 KB**。通用规则里「请求体超过 8 KB 就拦截」那一条已经改成只计数，因为 Web 应用经常要上传图片。代价是：攻击者在请求体前面垫 8 KB 数据，就能绕过所有针对请求体的规则。所以**应用自己必须校验输入**，不能只依赖 WAF。不需要上传的应用，可以为它单独建一个不改这条规则的 WebACL。
 - **集群里的两条准入策略**（ValidatingAdmissionPolicy，在 API server 内部求值，不依赖控制器是否在线）：
-  - `qwenctl-public-alb-waf`：
+  - `inferctl-public-alb-waf`：
     - 公网 Ingress 必须带 `wafv2-acl-arn` 注解，值必须是本账号、本 region 的 WAFv2 WebACL ARN（`arn:aws:wafv2:<region>:<账号>:regional/webacl/...`）。空值、`none`、别的账号或别的 region 的 ARN 都会被拒；
     - ⚠️ 准入策略**查不到这个 WebACL 是否真的存在**。实测：ARN 格式正确、但 WebACL 不存在（比如复制时改错了一位）时，控制器**照样建出公网 ALB，监听器也在转发流量，只是没有挂上 WAF**；控制器不断重试关联 WAF，Ingress 上一直拿不到地址。所以 Ingress 建好后请确认：
       ```bash
@@ -558,7 +558,7 @@ kubectl -n my-app get ingress web     # ADDRESS 一栏就是 ALB 的 DNS 名，�
       ```
       发现写错后，改正注解就行（控制器会自动重新关联）；或者直接删掉这个 Ingress。
     - 只能用 `spec.ingressClassName: alb`，不能用旧的 `kubernetes.io/ingress.class: alb` 注解：旧注解不经过 IngressClassParams，下面的命名空间限制会失效。
-  - `qwenctl-lb-service-class`：
+  - `inferctl-lb-service-class`：
     - `type: LoadBalancer` 的 Service 必须写 `loadBalancerClass`（见下面的 NLB）。EKS 自带的旧版控制器不处理写了 `loadBalancerClass` 的 Service，所以写了别的值也不会建出 Classic LB；
     - 系统命名空间（`kube-system` 等）、`keda`、`monitoring`、`external-dns` 和推理命名空间（`qwen-vl`）里不能建 `type: LoadBalancer` 的 Service。
   - 另外，`alb` 这个 IngressClass 不允许在上面这些命名空间里使用（IngressClassParams 的 `namespaceSelector`）。推理服务和 Prometheus 没有认证，不能被发布出去。
@@ -607,7 +607,7 @@ kubectl -n my-app get ingress web     # ADDRESS 一栏就是 ALB 的 DNS 名，�
     resources: {requests: {storage: 20Gi}}
   ```
 
-- **部署之后再启用**：已有部署想加上 Web 应用入口（或 ExternalDNS），把 `~/.qwenctl/qwen-vl/config.json` 里的 `addons.ingress.enabled` 改成 `true`，再运行 `./qwenctl deploy --update`。ExternalDNS 还要在 `addons.externalDns.hostedZones` 里填 `{"id": "Z...", "name": "example.com"}`，并把 `addons.externalDns.enabled` 改成 `true`。
+- **部署之后再启用**：已有部署想加上 Web 应用入口（或 ExternalDNS），把 `~/.inferctl/qwen-vl/config.json` 里的 `addons.ingress.enabled` 改成 `true`，再运行 `./inferctl deploy --update`。ExternalDNS 还要在 `addons.externalDns.hostedZones` 里填 `{"id": "Z...", "name": "example.com"}`，并把 `addons.externalDns.enabled` 改成 `true`。
 - **关掉**（顺序不能反）：
   1. 删掉所有 Ingress 和 `loadBalancerClass: service.k8s.aws/nlb` 的 Service，等控制器把对应的 ALB / NLB 删干净（`kubectl get ingress,svc -A` 里没有这些对象，EC2 控制台里也没有这些负载均衡器）。
   2. `helm -n kube-system uninstall aws-load-balancer-controller`。
@@ -626,9 +626,9 @@ kubectl -n my-app get ingress web     # ADDRESS 一栏就是 ALB 的 DNS 名，�
 | `huggingface`（默认） | 能访问 Hugging Face 或公司内部镜像站 | 集群内 Job 下载 | 逐文件校验站点公布的哈希 |
 | `modelscope` | 访问不了 Hugging Face | 集群内 Job 分块并行下载 | 逐文件校验站点公布的 sha256 |
 | `s3` | 权重已经在自己的某个桶里（微调、内部审批过的） | S3 服务端复制，不经过本机 | 检查格式和分片是否齐全，不校验哈希 |
-| `upload` | 自己把权重直接传到模型桶，不想存两份 | 客户上传，qwenctl 给出命令 | 同上 |
+| `upload` | 自己把权重直接传到模型桶，不想存两份 | 客户上传，inferctl 给出命令 | 同上 |
 
-首次部署时会问「模型权重从哪里来」，直接回车就是 Hugging Face 上的默认模型。已有部署改 `~/.qwenctl/qwen-vl/config.json` 的 `advanced.model`（首次部署也可以写在 `config.yaml` 的 `model` 下，写了就不再提问），再运行 `./qwenctl deploy --update`。
+首次部署时会问「模型权重从哪里来」，直接回车就是 Hugging Face 上的默认模型。已有部署改 `~/.inferctl/qwen-vl/config.json` 的 `advanced.model`（首次部署也可以写在 `config.yaml` 的 `model` 下，写了就不再提问），再运行 `./inferctl deploy --update`。
 
 ```json
 // 1. 默认模型，从 ModelScope 下载。默认用国际站；国内站加上 "endpoint": "https://modelscope.cn"
@@ -671,11 +671,11 @@ kubectl -n my-app get ingress web     # ADDRESS 一栏就是 ALB 的 DNS 名，�
   - 执行部署的人要有源桶的 `s3:ListBucket` 和 `s3:GetObject` 权限（KMS 加密的桶还要 `kms:Decrypt`）。跨账号、跨 region 的桶也可以，跨 region 有流量费。
   - 不填 `id` 时用最后一级目录名；不填 `revision` 时按路径生成。
 - **方式二：直接传到模型桶（`upload`）**。模型桶是部署时创建的，所以分两步：
-  1. 运行 `./qwenctl deploy`，选「自己上传」。它建好桶后会在权重这一步停下，并打印带真实桶名的命令：
+  1. 运行 `./inferctl deploy`，选「自己上传」。它建好桶后会在权重这一步停下，并打印带真实桶名的命令：
      ```bash
      aws s3 sync <本地权重目录> s3://<模型桶>/models/my-model/v1/ --region <region> --exclude _COMPLETE
      ```
-  2. 在存放权重的机器上执行这条命令（CloudShell 磁盘不够，不要在那里传），传完后运行 `./qwenctl deploy --resume`。
+  2. 在存放权重的机器上执行这条命令（CloudShell 磁盘不够，不要在那里传），传完后运行 `./inferctl deploy --resume`。
 
   上传的人要有这个目录的 `s3:PutObject` 和 `s3:ListBucket` 权限。没有传完就继续的话，会提示还缺哪些分片，不会上线。
 - **换了权重一定要换 `revision`**（最长 12 个字符，例如 `v2`）。同一个版本号第二次部署时会直接跳过，新权重不会生效。
@@ -687,9 +687,9 @@ kubectl -n my-app get ingress web     # ADDRESS 一栏就是 ALB 的 DNS 名，�
 | 同架构，例如 `Qwen/Qwen3.6-35B-A3B-FP8`（37.5 GB） | 只改 `advanced.model` |
 | vLLM v0.32.0 支持的其他多模态模型 | 再按模型调整 `advanced.serving` 的上下文、并发、图片数 |
 | 纯文本模型 | 再把 `advanced.serving.max_images_per_request` 设为 0 |
-| 需要额外的 vLLM 参数 | 写在 `advanced.serving.extra_args`，例如 `["--reasoning-parser=qwen3"]`。qwenctl 自己管理的参数（端口、上下文、TP 等）不能在这里改。`--trust-remote-code` 会执行模型仓库里的代码，只用于信任的模型 |
+| 需要额外的 vLLM 参数 | 写在 `advanced.serving.extra_args`，例如 `["--reasoning-parser=qwen3"]`。inferctl 自己管理的参数（端口、上下文、TP 等）不能在这里改。`--trust-remote-code` 会执行模型仓库里的代码，只用于信任的模型 |
 | 需要更新版本的 vLLM | 改 `versions.json` 里 vLLM 镜像的 tag 和 digest，并重新验证冷启动和性能 |
-| 显存放不下 | 在 `cli/qwenctl/catalog.py` 里新增 GPU profile，并重新部署 |
+| 显存放不下 | 在 `cli/inferctl/catalog.py` 里新增 GPU profile，并重新部署 |
 
 **显存**：主力和回退机型都要放得下，否则回退会失效。g7e 每副本 96 GB，g6-tp2 每副本 2 × 24 GB。现在 37.5 GB 的权重在 g6-tp2 上每卡只剩 1.29 GiB 给 KV cache，**比它更大的模型基本不能用 g6-tp2 回退**。从 Hugging Face / ModelScope 下载时，单个权重文件不能超过 20 GB（下载 Job 的临时盘上限）。
 
@@ -722,15 +722,15 @@ kubectl -n my-app get ingress web     # ADDRESS 一栏就是 ALB 的 DNS 名，�
 |---|---|
 | **服务现在好不好、扩容卡在哪一层、延迟、GPU、成本** | CloudWatch 面板 `<name>-inference` |
 | **出问题了要通知我** | 14 个 CloudWatch 告警 → SNS 邮件（下表） |
-| **一次冷启动慢在哪一段** | 面板里的「最近的冷启动」，或日志组 `/qwenctl/<name>/coldstart` |
-| vLLM 的日志（Pod 删掉后还在） | 日志组 `/qwenctl/<name>/app` |
-| Karpenter、KEDA、Prometheus、负载均衡控制器、CoreDNS 的日志 | 日志组 `/qwenctl/<name>/platform` |
-| Kubernetes 事件（EKS 自己只保留 1 小时） | 日志组 `/qwenctl/<name>/events` |
+| **一次冷启动慢在哪一段** | 面板里的「最近的冷启动」，或日志组 `/inferctl/<name>/coldstart` |
+| vLLM 的日志（Pod 删掉后还在） | 日志组 `/inferctl/<name>/app` |
+| Karpenter、KEDA、Prometheus、负载均衡控制器、CoreDNS 的日志 | 日志组 `/inferctl/<name>/platform` |
+| Kubernetes 事件（EKS 自己只保留 1 小时） | 日志组 `/inferctl/<name>/events` |
 | 谁改了集群里的什么 | EKS 审计日志（§6.6） |
 | 网络流量 | VPC Flow Logs |
 | 更细的推理指标 | 集群内 Prometheus，保留 6 小时（§6.4） |
 
-**组件**（命名空间 `qwenctl-observability`）
+**组件**（命名空间 `inferctl-observability`）
 - **Fluent Bit**：收集容器日志。默认只跑在系统节点和 GPU 节点上，只收 vLLM 和平台组件的日志，**不收客户业务的日志**。健康检查和抓取指标的访问日志会被过滤掉。
 - **observer**：每分钟把约 30 个关键指标写进 CloudWatch，转存 Kubernetes 事件，并给每次冷启动写一条分段记录。它对集群只读。
 - **dcgm-exporter**：GPU 利用率、显存、温度、功耗，只跑在 GPU 节点上，不需要特权。
@@ -751,7 +751,7 @@ kubectl -n my-app get ingress web     # ADDRESS 一栏就是 ALB 的 DNS 名，�
 | `gpu-unhealthy` / `system-nodes` | GPU 或系统节点不健康，持续 5 分钟 | `kubectl describe node`（§6.7） |
 | `restarts` | 15 分钟里 vLLM 有 3 个时间点发生重启 | 看 `app` 日志 |
 | `coldstart-stuck` / `coldstart-slow` | 启动超过 15 分钟没就绪 / 一次冷启动超过 8 分钟 | 看 `coldstart` 日志 |
-| `observer-down` | 监控自己停了 | 查 `qwenctl-observability` 命名空间。这时其他告警都不可信 |
+| `observer-down` | 监控自己停了 | 查 `inferctl-observability` 命名空间。这时其他告警都不可信 |
 
 暂停 GPU（§5.5）时期望副本数是 0，不会误报 `service-down`。
 
@@ -867,7 +867,7 @@ kubectl -n qwen-vl logs $POD -c vllm | grep -E "Model loading took|torch.compile
 ```
 
 注意：
-- Kubernetes 的事件（Events）在 EKS 上只保留约 1 小时。更早的查 `/qwenctl/<name>/events` 日志组（启用可观测性时）。Pod 和 NodeClaim 的状态时间会一直保留到对象被删除。
+- Kubernetes 的事件（Events）在 EKS 上只保留约 1 小时。更早的查 `/inferctl/<name>/events` 日志组（启用可观测性时）。Pod 和 NodeClaim 的状态时间会一直保留到对象被删除。
 - 编译缓存命中时，`torch.compile took` 在 1 s 以内，`Initial profiling/warmup run took` 也在 1 s 以内；未命中时分别约 30 s 和 60 s。
 - `Model loading took ... seconds` 是权重加载时间，37.5 GB 除以它就是实际的流式读取吞吐。
 
@@ -933,7 +933,7 @@ kubectl describe node <节点名> | sed -n '/Conditions/,/Addresses/p'
 | 本地 NVMe 的加密 | GPU 节点的镜像和临时存储由 Nitro 硬件加密，不是客户的 CMK | 有 CMK 合规要求时评估 |
 | 节点到期 / 更新时的中断 | 节点 30 天到期强制替换；滚动更新时先停一个副本；没有 PodDisruptionBudget | 低峰期主动滚动；为 vLLM 配置 PodDisruptionBudget |
 | 容器安全 | vLLM 容器以 root 运行；chart 里的镜像用 tag，没有用 digest | 生产加固 |
-| 配置备份 | 只在客户端 `~/.qwenctl/` 下 | 存到 S3（带版本）和 SSM |
+| 配置备份 | 只在客户端 `~/.inferctl/` 下 | 存到 S3（带版本）和 SSM |
 
 **部署工具已修复的问题**：
 - 已修复：部署时长、没有实现的能力（网关、异步通道、Bedrock 溢出、告警）在界面上的提示和实际不一致。
@@ -952,6 +952,6 @@ kubectl describe node <节点名> | sed -n '/Conditions/,/Addresses/p'
 | 推理命名空间 / Service | `qwen-vl` / `qwen-vl:8000` |
 | vLLM Deployment / ScaledObject | `vllm-<profile>` |
 | GPU NodePool | `gpu-<profile>`；通用节点池 `general`、`general-near-gpu`（同 AZ 模式） |
-| 可观测性 | 命名空间 `qwenctl-observability`；日志组 `/qwenctl/<name>/{app,platform,events,coldstart}`；面板 `<name>-inference`；告警 `<name>-<告警名>`；指标命名空间 `QwenVL` |
+| 可观测性 | 命名空间 `inferctl-observability`；日志组 `/inferctl/<name>/{app,platform,events,coldstart}`；面板 `<name>-inference`；告警 `<name>-<告警名>`；指标命名空间 `Inferctl` |
 | S3 前缀 | 权重 `models/<模型>/<revision 前 12 位>/`；编译缓存 `compile-cache/<profile>/<key>/` |
-| 本地目录 | `~/.qwenctl/<name>/`；工具在 `~/.qwenctl/bin/` |
+| 本地目录 | `~/.inferctl/<name>/`；工具在 `~/.inferctl/bin/` |

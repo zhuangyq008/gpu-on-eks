@@ -1,6 +1,6 @@
 import pytest
 
-from qwenctl.identity import IdentityError, assumed_role_name, principal_arn
+from inferctl.identity import IdentityError, assumed_role_name, principal_arn
 
 ASSUMED = "arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_Admin_abc/alice@example.com"
 

@@ -20,7 +20,7 @@ const SCOPE = {
 };
 const RESOURCE_TAG = 'aws:ResourceTag/elbv2.k8s.aws/cluster';
 const REQUEST_TAG = 'aws:RequestTag/elbv2.k8s.aws/cluster';
-/** (f) 明确删掉的 Action：WAF Classic 和 Shield（qwenctl 的 Helm values 关掉了 enableWaf / enableShield） */
+/** (f) 明确删掉的 Action：WAF Classic 和 Shield（inferctl 的 Helm values 关掉了 enableWaf / enableShield） */
 const REMOVED_ACTIONS = [
   'waf-regional:GetWebACL',
   'waf-regional:GetWebACLForResource',

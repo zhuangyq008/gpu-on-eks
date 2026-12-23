@@ -14,8 +14,8 @@ from .placement import preferred_zone
 
 KARPENTER_API = "karpenter.sh/v1"
 NODECLASS_API = "karpenter.k8s.aws/v1"
-NODE_ROLE_LABEL = "qwenctl/node-role"
-GPU_PROFILE_LABEL = "qwenctl/gpu-profile"
+NODE_ROLE_LABEL = "inferctl/node-role"
+GPU_PROFILE_LABEL = "inferctl/gpu-profile"
 GPU_TAINT = {"key": "nvidia.com/gpu", "value": "true", "effect": "NoSchedule"}
 GENERAL_INSTANCE_CATEGORIES = ["c", "m", "r"]
 MIN_INSTANCE_GENERATION = "5"  # 只用第 6 代及以后
@@ -57,12 +57,12 @@ discard-unpacked-layers = true
 
 
 def render(config: Mapping[str, Any], outputs: Mapping[str, str], bottlerocket: str) -> List[Manifest]:
-    """config 是 qwenctl 保存的部署配置（JSON 契约），outputs 是 EKS 栈的 CloudFormation 输出。"""
+    """config 是 inferctl 保存的部署配置（JSON 契约），outputs 是 EKS 栈的 CloudFormation 输出。"""
     node_role = _required(outputs, "KarpenterNodeRoleName")
     security_group = _required(outputs, "ClusterSecurityGroupId")
     subnets = [s for s in _required(outputs, "PrivateSubnetIds").split(",") if s]
     # 系统 tag 放在最后，客户的 tag 不能覆盖它
-    tags = {**config["advanced"]["compliance"]["tags"], "qwenctl:deployment": config["name"]}
+    tags = {**config["advanced"]["compliance"]["tags"], "inferctl:deployment": config["name"]}
     base = {
         "role": node_role,
         "amiSelectorTerms": [{"alias": f"bottlerocket@{bottlerocket}"}],

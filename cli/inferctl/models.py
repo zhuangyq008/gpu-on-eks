@@ -124,7 +124,7 @@ SERVING_NAMESPACE = "qwen-vl"
 VLLM_SERVICE_ACCOUNT = "vllm"
 SYNC_SERVICE_ACCOUNT = "model-sync"
 MODEL_PREFIX = "models/"
-# vLLM 编译缓存（torch.compile / Triton 产物）。vLLM 只读，由 qwenctl 写入（见 compile_cache.py）
+# vLLM 编译缓存（torch.compile / Triton 产物）。vLLM 只读，由 inferctl 写入（见 compile_cache.py）
 COMPILE_CACHE_PREFIX = "compile-cache/"
 
 
@@ -155,7 +155,7 @@ _OPT_IN = {"observability": {"enabled": False}}
 
 
 def migrate_config(data: Mapping[str, Any]) -> Dict[str, Any]:
-    """旧版本 qwenctl 保存的配置缺少后来新增的派生字段（不含客户输入）：补上默认值，不改客户的选择。"""
+    """旧版本 inferctl 保存的配置缺少后来新增的派生字段（不含客户输入）：补上默认值，不改客户的选择。"""
     from .advanced import DEFAULTS, deep_merge  # 避免循环导入
     from .catalog import PROFILES
 

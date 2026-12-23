@@ -98,7 +98,7 @@ def _retry(action):
 
 
 def _get(url, headers=None):
-    request = urllib.request.Request(url, headers={"User-Agent": "qwenctl", **(headers or {})})
+    request = urllib.request.Request(url, headers={"User-Agent": "inferctl", **(headers or {})})
     with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
         return response.status, response.read()
 

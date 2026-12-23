@@ -6,12 +6,12 @@ import json
 
 import pytest
 
-from qwenctl.advanced import DEFAULTS, ConfigError, deep_merge, load_advanced, validate
-from qwenctl.installer import InstallError, run_install
-from qwenctl.model_source import describe, problem, resolve, with_model
-from qwenctl.questions import ask_model_source
-from qwenctl.runner import CommandResult
-from qwenctl.versions import load_versions
+from inferctl.advanced import DEFAULTS, ConfigError, deep_merge, load_advanced, validate
+from inferctl.installer import InstallError, run_install
+from inferctl.model_source import describe, problem, resolve, with_model
+from inferctl.questions import ask_model_source
+from inferctl.runner import CommandResult
+from inferctl.versions import load_versions
 
 from .conftest import make_console
 from .sample_config import generate

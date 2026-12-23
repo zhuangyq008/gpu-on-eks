@@ -19,7 +19,7 @@
 | 1.4 | DNS | 🔧 / 👤（ExternalDNS 未实测） | 域名托管在 Route 53：部署时可选 ExternalDNS，自动建记录。IAM 只允许在所选区域里新建和更新 A / AAAA / CNAME / TXT 记录，不能删除。建议选一个专门委派给应用的子域区域（如 `apps.example.com`），不要直接选根域。否则客户在自己的 DNS 上 CNAME 到 ALB。ExternalDNS 测试时没有开启，上线前建议用一个临时托管区域实测一次 |
 | 1.5 | 推理 API 的网关：API Key、限流、请求和图片大小校验、服务端关闭 thinking、禁止拉取外部 URL（SSRF） | ⏳ **推理 API 对集群外开放前必须完成** | 目前推理服务只在集群内，没有认证。Web 应用在集群内调用 `qwen-vl.qwen-vl.svc:8000` |
 | 1.6 | NetworkPolicy（开启 VPC CNI 的网络策略执行；推理命名空间、Prometheus 只放行需要的来源） | ⏳ | 和 1.5 一起做 |
-| 1.7 | EKS API 端点 | 👤 | 默认公网 + 私网（IAM 认证）。有要求时设 `network.eks_endpoint: private`，并在 VPC 内执行 qwenctl。限制公网来源 CIDR 的配置项计划中 |
+| 1.7 | EKS API 端点 | 👤 | 默认公网 + 私网（IAM 认证）。有要求时设 `network.eks_endpoint: private`，并在 VPC 内执行 inferctl。限制公网来源 CIDR 的配置项计划中 |
 | 1.8 | NAT 高可用 | 🔧 | 默认 1 个 NAT（PoC）。生产设 `network.nat_gateways: 2`，每个 AZ 一个 |
 | 1.9 | Load Balancer Controller 的 IAM 剩余风险 | 👤 | 创建、删除负载均衡器和目标组，已经按集群 tag、VPC 限定。但修改监听器和规则、关联 / 解除 WAF 这几类操作只按 region 和账号限定（和上游策略一致）：控制器的角色理论上能改同账号同 region 里其他 ALB 的监听器和 WAF。建议这个集群用独立账号；共用账号时，用 SCP 或权限边界补充限制，并在 CloudTrail 上对 `ModifyListener`、`DisassociateWebACL` 设告警 |
 
@@ -62,7 +62,7 @@
 | # | 项 | 状态 | 说明 |
 |---|---|---|---|
 | 5.1 | 部署工具：环境检查不再要求用不到的 CodeBuild 权限；已有部署（CloudFormation 栈或本机保存的配置）时拒绝重新提问，防止覆盖配置 | ✅ | |
-| 5.2 | 配置备份 | ⏳ / 👤 | 计划存到 S3（带版本）和 SSM。目前请客户自己备份 `~/.qwenctl/<name>/config.json` |
+| 5.2 | 配置备份 | ⏳ / 👤 | 计划存到 S3（带版本）和 SSM。目前请客户自己备份 `~/.inferctl/<name>/config.json` |
 | 5.3 | `status` / `test` / `scale` / `destroy` 命令 | ⏳ | 临时做法见 [04 §5](04-architecture-and-operations.md#5-使用手册) |
 | 5.4 | 升级手册（EKS 版本、Karpenter、Bottlerocket、vLLM） | ⏳ | 交付包升级的注意事项见 [04 §5.7](04-architecture-and-operations.md#57-升级交付包的注意事项) |
 | 5.5 | 访问权限交接（运维人员换人） | 🔧 | 新的 IAM 角色加进 `compliance.extra_admin_role_arns`，再 `--update` |

@@ -105,7 +105,7 @@
 
 **冷启动分析**：各阶段的 P90 和最近几次的明细都用 Logs Insights 查 tracer 的 JSON 记录（§3.2 有示例），两种模式通用。单次冷启动的瀑布图在 X-Ray 控制台里也能看。
 
-**从 CloudWatch 切到 Grafana**：运行 `qwenctl observability grafana [--auth idc|saml]`。这一步只往上加组件，不重建集群，也不中断推理：
+**从 CloudWatch 切到 Grafana**：运行 `inferctl observability grafana [--auth idc|saml]`。这一步只往上加组件，不重建集群，也不中断推理：
 1. 前提：客户已经启用 IdC，或者有 SAML IdP（Entra ID、Okta 等，AMG 原生支持）。
    - 本 region 没有 AMG（例如马来西亚）时，两种做法待定：在新加坡建 AMG，跨 region 查询本 region 的 AMP 和 CloudWatch（只有查询结果出境）；或者在集群内自建 Grafana（数据不出境，但登录要自己管）。
 2. 创建 AMP workspace，给 Prometheus 的 IAM 角色加上 AMP 写权限，打开 remote_write。Prometheus 的 Pod Identity 关联**在部署第一天就建好**（先不授予权限），所以切换时不用重建 Pod。remote_write 配置由 operator 热加载，这一点要在 PoC 中验证。
@@ -335,7 +335,7 @@ fields total_s, phases.ec2_launch_s, phases.node_boot_s, phases.weight_load_s
 | kubernetes-event-exporter | Helm |
 | coldstart-tracer | 自研 Deployment（1 副本，跑在 CPU 节点） |
 | CloudWatch Dashboards、Alarms、metric filters、SNS（两种模式都有） | IaC |
-| AMP workspace、AMG workspace（只在 Grafana 模式；IdC 或 SAML 登录） | IaC / `qwenctl observability grafana` |
+| AMP workspace、AMG workspace（只在 Grafana 模式；IdC 或 SAML 登录） | IaC / `inferctl observability grafana` |
 | EKS 控制面日志（scheduler） | IaC |
 
 **成本估算（量级）**

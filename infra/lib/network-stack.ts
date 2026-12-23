@@ -1,8 +1,8 @@
 /**
- * 网络栈：新建 VPC，或导入客户现有 VPC；按 qwenctl 算好的计划创建终端节点。
+ * 网络栈：新建 VPC，或导入客户现有 VPC；按 inferctl 算好的计划创建终端节点。
  *
  * 现有 VPC 只做加法：不打 tag、不改路由、不加 Flow Logs。建哪些终端节点由 CLI 决定
- * （cli/qwenctl/endpoints.py：它能查到客户账号里已有的终端节点和各 AZ 的服务可用性），
+ * （cli/inferctl/endpoints.py：它能查到客户账号里已有的终端节点和各 AZ 的服务可用性），
  * 这里不再重复判断。
  */
 import * as cdk from 'aws-cdk-lib';
@@ -48,7 +48,7 @@ function createVpc(scope: Construct, config: DeploymentConfig): ec2.Vpc {
     retention: config.advanced.observability.log_retention_days.access as logs.RetentionDays,
     // 客户的 CMK 需要在密钥策略里允许 logs.<region>.amazonaws.com 使用
     encryptionKey: kmsKeyArn ? kms.Key.fromKeyArn(scope, 'LogKey', kmsKeyArn) : undefined,
-    // Flow Logs 是安全审计证据：删栈时保留，由 qwenctl destroy 询问后再删
+    // Flow Logs 是安全审计证据：删栈时保留，由 inferctl destroy 询问后再删
     removalPolicy: cdk.RemovalPolicy.RETAIN,
   });
   const vpc = new ec2.Vpc(scope, 'Vpc', {

@@ -17,7 +17,7 @@ const EXISTING = {
 };
 
 describe('部署配置校验', () => {
-  test('qwenctl 生成的马来西亚配置可以通过校验', () => {
+  test('inferctl 生成的马来西亚配置可以通过校验', () => {
     const config = loadConfig(FIXTURE_PATH);
     expect(config.region).toBe('ap-southeast-5');
     expect(config.zones.map((z) => z.zoneId)).toEqual(['apse5-az1', 'apse5-az2']);
@@ -131,7 +131,7 @@ describe('部署配置校验', () => {
   });
 
   test('读不到文件、不是 JSON 时给出清楚的错误', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qwenctl-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inferctl-'));
     const broken = path.join(dir, 'broken.json');
     fs.writeFileSync(broken, '{not json');
     expect(() => loadConfig(path.join(dir, 'missing.json'))).toThrow(/无法读取部署配置/);
@@ -151,7 +151,7 @@ describe('集群插件配置（addons）', () => {
     expect(parseConfig(legacy).addons).not.toBe(first.addons);
   });
 
-  test('addons 只能整段省略：写了就要完整（qwenctl 总是写出完整的一段）', () => {
+  test('addons 只能整段省略：写了就要完整（inferctl 总是写出完整的一段）', () => {
     const partial = { ...rawFixture(), addons: { ingress: { enabled: true } } };
     expect(() => parseConfig(partial)).toThrow(/addons\.externalDns/);
   });

@@ -57,7 +57,7 @@ def pod_monitor(config: Mapping[str, Any]) -> Manifest:
                     "interval": "5s",
                     "relabelings": [
                         {
-                            "sourceLabels": ["__meta_kubernetes_pod_label_qwenctl_gpu_profile"],
+                            "sourceLabels": ["__meta_kubernetes_pod_label_inferctl_gpu_profile"],
                             "targetLabel": "gpu_profile",
                         }
                     ],
@@ -138,7 +138,7 @@ def scaled_object(
 def _checked(name: Any) -> str:
     """名字会拼进 PromQL：只允许 K8s 名称字符，防止被篡改的配置注入查询。"""
     if not is_k8s_name(name):
-        raise ValueError(f"不合法的名称（不能用于 PromQL）：{name!r}。请重新运行 ./qwenctl deploy 生成配置")
+        raise ValueError(f"不合法的名称（不能用于 PromQL）：{name!r}。请重新运行 ./inferctl deploy 生成配置")
     return name
 
 

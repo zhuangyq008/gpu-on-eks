@@ -2,9 +2,9 @@ import json
 
 import pytest
 
-from qwenctl.addons import PROMETHEUS_URL, keda_values, prometheus_values
-from qwenctl.autoscaling import STUCK_SECONDS, c_sla, load_threshold, pod_monitor, scaled_objects
-from qwenctl.catalog import DEFAULT_C_SLA
+from inferctl.addons import PROMETHEUS_URL, keda_values, prometheus_values
+from inferctl.autoscaling import STUCK_SECONDS, c_sla, load_threshold, pod_monitor, scaled_objects
+from inferctl.catalog import DEFAULT_C_SLA
 
 from .sample_config import generate
 

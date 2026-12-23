@@ -181,7 +181,7 @@ def _bad_c_sla(key: Any, value: Any) -> bool:
     )
 
 
-# qwenctl 自己管理的 vLLM 参数：改了会破坏权重加载、探活、扩缩容或回退机型的显存上限
+# inferctl 自己管理的 vLLM 参数：改了会破坏权重加载、探活、扩缩容或回退机型的显存上限
 _MANAGED_VLLM_ARGS = frozenset(
     {
         "--model",
@@ -210,7 +210,7 @@ def _extra_args_problem(args: Any) -> Optional[str]:
         name = match.group(1)
         # argparse 接受参数名的缩写：--max-model-l 也会覆盖 --max-model-len
         if any(managed.startswith(name) for managed in _MANAGED_VLLM_ARGS):
-            return f"{name} 由 qwenctl 管理，不能在这里改"
+            return f"{name} 由 inferctl 管理，不能在这里改"
         if any(logged.startswith(name) for logged in _PROMPT_LOGGING_ARGS):
             return f"{name} 会把用户的 prompt 写进日志，不允许打开"
     return None

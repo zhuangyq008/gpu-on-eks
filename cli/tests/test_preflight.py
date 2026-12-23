@@ -1,8 +1,8 @@
 from dataclasses import replace
 
-from qwenctl.advanced import load_advanced
-from qwenctl.gateway import CapacityReservation
-from qwenctl.preflight import FAIL, INFO, OK, WARN, run_preflight
+from inferctl.advanced import load_advanced
+from inferctl.gateway import CapacityReservation
+from inferctl.preflight import FAIL, INFO, OK, WARN, run_preflight
 
 from .conftest import FakeGateway
 
@@ -108,7 +108,7 @@ def test_existing_deployment_is_detected_by_the_eks_stack(gw):
 
 
 def test_codebuild_permissions_are_not_required():
-    from qwenctl.preflight import REQUIRED_ACTIONS
+    from inferctl.preflight import REQUIRED_ACTIONS
 
     assert not any(a.startswith("codebuild:") for a in REQUIRED_ACTIONS)
 
@@ -214,8 +214,8 @@ def test_broken_cdk_toolkit_warns(gw):
 
 def test_replica_question_is_capped_like_saved_config_validation():
     """配额很大时提问上限也不超过 MAX_GPU_REPLICAS，否则保存的配置之后 --resume 会被拒绝。"""
-    from qwenctl.catalog import MAX_GPU_REPLICAS
-    from qwenctl.questions import ask_capacity
+    from inferctl.catalog import MAX_GPU_REPLICAS
+    from inferctl.questions import ask_capacity
 
     from .conftest import make_console
 

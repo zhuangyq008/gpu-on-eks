@@ -12,9 +12,9 @@ import sys
 import tempfile
 from typing import Dict, Sequence, Tuple
 
-from qwenctl.cli import EXIT_OK, main
-from qwenctl.gateway import EndpointServices
-from qwenctl.network import RouteTable, Subnet, Vpc
+from inferctl.cli import EXIT_OK, main
+from inferctl.gateway import EndpointServices
+from inferctl.network import RouteTable, Subnet, Vpc
 
 from .conftest import FakeGateway, make_console
 
@@ -57,7 +57,7 @@ def generate(mode: str) -> str:
         args = ["deploy", "--plan", "--output", target] + (["--yes"] if mode == "new" else [])
         code = main(args, lambda region: _GATEWAYS[mode], console)
         if code != EXIT_OK:
-            raise SystemExit(f"qwenctl 退出码 {code}：\n{out.getvalue()}")
+            raise SystemExit(f"inferctl 退出码 {code}：\n{out.getvalue()}")
         with open(target, encoding="utf-8") as handle:
             return handle.read()
 

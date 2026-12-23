@@ -32,7 +32,7 @@ export function alarmSpecs(config: DeploymentConfig): AlarmSpec[] {
       minutes: 5,
       lessThan: true,
       missingIsBad: true,
-      description: 'P1 监控失明：observer 5 分钟没有上报，其他告警都不可信。查 qwenctl-observability 命名空间里的 observer。',
+      description: 'P1 监控失明：observer 5 分钟没有上报，其他告警都不可信。查 inferctl-observability 命名空间里的 observer。',
     },
     {
       id: 'service-down',

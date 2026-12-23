@@ -21,7 +21,7 @@ Manifest = Dict[str, Any]
 
 NAMESPACE = OBSERVABILITY_NAMESPACE  # 和 CDK 里 Pod Identity 关联的命名空间、ServiceAccount 一致
 FLUENT_BIT, OBSERVER, DCGM = "fluent-bit", "observer", "dcgm-exporter"
-METRIC_NAMESPACE = "QwenVL"
+METRIC_NAMESPACE = "Inferctl"
 PLATFORM_NAMESPACES = ("keda", PROMETHEUS_NAMESPACE, NAMESPACE)
 # kube-system 里只收和扩缩容、入口有关的组件，不收所有 DaemonSet
 KUBE_SYSTEM_PODS = ("karpenter", "aws-load-balancer-controller", "coredns")
@@ -39,7 +39,7 @@ def enabled(config: Mapping[str, Any]) -> bool:
 
 
 def log_group(config: Mapping[str, Any], kind: str) -> str:
-    return f"/qwenctl/{config['name']}/{kind}"
+    return f"/inferctl/{config['name']}/{kind}"
 
 
 def _digest(value: Any) -> str:
@@ -69,7 +69,7 @@ def _env(values: Mapping[str, str]) -> List[Dict[str, str]]:
 
 
 def _role_affinity(*roles: str) -> Manifest:
-    term = {"matchExpressions": [{"key": "qwenctl/node-role", "operator": "In", "values": list(roles)}]}
+    term = {"matchExpressions": [{"key": "inferctl/node-role", "operator": "In", "values": list(roles)}]}
     return {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [term]}}}
 
 
@@ -188,7 +188,7 @@ def _fluent_bit(config: Mapping[str, Any], versions: Mapping[str, Any]) -> List[
             {"name": "containers", "hostPath": {"path": "/var/log/containers"}},
             {"name": "pods", "hostPath": {"path": "/var/log/pods"}},
             # 读到哪里了：重启后接着读，不重复上传
-            {"name": "state", "hostPath": {"path": "/var/fluent-bit/qwenctl", "type": "DirectoryOrCreate"}},
+            {"name": "state", "hostPath": {"path": "/var/fluent-bit/inferctl", "type": "DirectoryOrCreate"}},
         ],
         **({} if everywhere else {"affinity": _role_affinity("system", "gpu")}),
     }
@@ -201,7 +201,7 @@ def _fluent_bit(config: Mapping[str, Any], versions: Mapping[str, Any]) -> List[
 
 def _workload(kind: str, name: str, labels: Manifest, files: Any, pod: Manifest, **spec: Any) -> Manifest:
     template = {
-        "metadata": {"labels": labels, "annotations": {"qwenctl/config": _digest(files)}},
+        "metadata": {"labels": labels, "annotations": {"inferctl/config": _digest(files)}},
         "spec": pod,
     }
     return {
@@ -228,7 +228,7 @@ def _rule(group: str, resources: List[str], verbs: List[str]) -> Manifest:
 
 def _role(namespace: str, rules: List[Manifest]) -> List[Manifest]:
     """只读，按命名空间授权。"""
-    metadata = {"name": "qwenctl-observer", "namespace": namespace}
+    metadata = {"name": "inferctl-observer", "namespace": namespace}
     rbac = "rbac.authorization.k8s.io"
     return [
         {"apiVersion": f"{rbac}/v1", "kind": "Role", "metadata": metadata, "rules": rules},
@@ -243,7 +243,7 @@ def _role(namespace: str, rules: List[Manifest]) -> List[Manifest]:
 
 
 def _cluster_role() -> List[Manifest]:
-    rbac, name = "rbac.authorization.k8s.io", "qwenctl-observer"
+    rbac, name = "rbac.authorization.k8s.io", "inferctl-observer"
     rules = [_rule("", ["nodes"], ["list"]), _rule("karpenter.sh", ["nodeclaims"], ["list"])]
     return [
         {"apiVersion": f"{rbac}/v1", "kind": "ClusterRole", "metadata": {"name": name}, "rules": rules},
@@ -295,7 +295,7 @@ def _observer(config: Mapping[str, Any], versions: Mapping[str, Any]) -> List[Ma
         "serviceAccountName": OBSERVER,
         "automountServiceAccountToken": True,  # 只读访问 Kubernetes API
         "securityContext": {"runAsNonRoot": True, "runAsUser": NODE_USER, "runAsGroup": NODE_USER},
-        "nodeSelector": {"qwenctl/node-role": "system"},
+        "nodeSelector": {"inferctl/node-role": "system"},
         "tolerations": [{"key": "CriticalAddonsOnly", "operator": "Exists"}],
         "containers": [container],
         "volumes": [
@@ -341,7 +341,7 @@ def _dcgm_exporter(versions: Mapping[str, Any]) -> List[Manifest]:
     pod = {
         "automountServiceAccountToken": False,
         "securityContext": {"runAsNonRoot": True, "runAsUser": NODE_USER, "runAsGroup": NODE_USER},
-        "nodeSelector": {"qwenctl/node-role": "gpu"},
+        "nodeSelector": {"inferctl/node-role": "gpu"},
         "tolerations": [{"key": "nvidia.com/gpu", "operator": "Exists"}],
         "containers": [container],
     }
@@ -389,7 +389,7 @@ def _monitors() -> List[Manifest]:
 
 
 def _privileged_namespace() -> Manifest:
-    """Fluent Bit 要用 hostPath 读节点日志，baseline 不允许；这个命名空间只放 qwenctl 自己的采集组件。"""
+    """Fluent Bit 要用 hostPath 读节点日志，baseline 不允许；这个命名空间只放 inferctl 自己的采集组件。"""
     manifest = namespace_manifest(NAMESPACE)
     labels = {**manifest["metadata"]["labels"], "pod-security.kubernetes.io/enforce": "privileged"}
     return {**manifest, "metadata": {**manifest["metadata"], "labels": labels}}
@@ -409,9 +409,9 @@ def manifests(config: Mapping[str, Any], versions: Mapping[str, Any]) -> List[Ma
 def outside_objects(config: Mapping[str, Any]) -> List[List[str]]:
     serving = config["serving"]["namespace"]
     return [
-        ["clusterrole,clusterrolebinding", "qwenctl-observer"],
-        ["role,rolebinding", "qwenctl-observer", "-n", serving],
-        ["role,rolebinding", "qwenctl-observer", "-n", "default"],
+        ["clusterrole,clusterrolebinding", "inferctl-observer"],
+        ["role,rolebinding", "inferctl-observer", "-n", serving],
+        ["role,rolebinding", "inferctl-observer", "-n", "default"],
         ["servicemonitor", "karpenter", "-n", PROMETHEUS_NAMESPACE],
         ["podmonitor", DCGM, "-n", PROMETHEUS_NAMESPACE],
     ]

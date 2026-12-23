@@ -1,6 +1,7 @@
 # 测试报告：EKS 上弹性部署 Qwen3.5-35B-A3B（PoC 第一阶段）
 
 > 版本：v1.1 | 日期：2026-12-23（§1~§7a 的数据来自 2026-11-03/04，§7b 来自 12-23） | 代码版本：`main` @ b9afd5a 及之后 | 测试 region：ap-southeast-5（马来西亚）
+> 工具在 2026-12-23 从 `qwenctl` 改名为 `inferctl`，资源名也一起改了，文中统一用新名字。**实测都是用旧名字做的**；改名后只对比过生成的模板和清单（除名字外没有差异），没有重新部署。
 > 关联：[04 架构与使用手册](04-architecture-and-operations.md)（实现说明）、[01 方案设计](01-architecture-design.md)（设计目标）
 
 ---
@@ -47,7 +48,7 @@
 
 ## 2. 测试方法
 
-- **部署**：`./qwenctl deploy --yes --approve`（全部用默认值）。之后每次改动都用 `--update` / `--resume` 在同一个环境上验证。
+- **部署**：`./inferctl deploy --yes --approve`（全部用默认值）。之后每次改动都用 `--update` / `--resume` 在同一个环境上验证。
 - **冷启动计时**：时间戳都取自 Kubernetes 和 vLLM 自己的记录，精度为秒：
   - Karpenter NodeClaim 的 `Launched` / `Registered` / `Ready` 状态时间；
   - Pod 的 `PodScheduled` / `Initialized` / `Ready` 状态时间；
@@ -101,7 +102,7 @@
 
 | 时间（UTC） | 事件 | 间隔 |
 |---|---|---|
-| 02:47:31 | qwenctl 创建 ScaledObject | — |
+| 02:47:31 | inferctl 创建 ScaledObject | — |
 | 02:47:32~51 | KEDA 的查询失败（Prometheus 刚启动）。主力 ScaledObject 连续失败后启用 fallback（KEDA 日志：`Suppressing error, using fallback metrics`，`behavior=currentReplicasIfHigher`）：保持当前副本数，**没有误缩容** | — |
 | 02:48:02 | KEDA 把 vllm-g6-tp2 从 0 扩到 1，触发条件是「主力 Pod 调度不上超过 180 s」的个数为 1 | 31 s |
 | 02:48:03 → 02:48:44 | Karpenter 创建 NodeClaim，g6.12xlarge 启动、注册、Ready | 41 s |
@@ -131,7 +132,7 @@
 | **合计** | **6 分 02 秒** | **5 分 19 秒** | **3 分 38 秒**（复测 3 分 34 秒） |
 
 - **第 1 步**：GPU 节点的容器镜像、kubelet、Pod 临时存储都放到本地 NVMe 上（Karpenter `instanceStorePolicy: RAID0`）；Bottlerocket SOCI 开并行下载和解压。拉镜像快了 40%。EBS 数据盘也从 150 GiB / 1000 MB/s 降到 30 GiB gp3 默认规格。
-- **第 2 步**：首个副本冷编译出来的 torch.compile / Triton 缓存由 qwenctl 存到 S3，之后新起的副本先恢复它再启动。引擎初始化从 2 分多钟降到 25 s。
+- **第 2 步**：首个副本冷编译出来的 torch.compile / Triton 缓存由 inferctl 存到 S3，之后新起的副本先恢复它再启动。引擎初始化从 2 分多钟降到 25 s。
 - 「首次 profiling 60 s」以前以为花在 CUDA graph 或 KV cache 上，实测几乎全是 Qwen3.5 GDN / MoE 的 Triton kernel 即时编译。
 
 ### 6.2 其他启动路径
@@ -196,13 +197,13 @@
 
 | 操作 | 结果 |
 |---|---|
-| `type: LoadBalancer` 的 Service 不写 `loadBalancerClass` | **被拒**（准入策略 `qwenctl-lb-service-class`） |
-| 公网 Ingress 不带 `wafv2-acl-arn` | **被拒**（准入策略 `qwenctl-public-alb-waf`） |
+| `type: LoadBalancer` 的 Service 不写 `loadBalancerClass` | **被拒**（准入策略 `inferctl-lb-service-class`） |
+| 公网 Ingress 不带 `wafv2-acl-arn` | **被拒**（准入策略 `inferctl-public-alb-waf`） |
 | 在推理命名空间 `qwen-vl` 里建 `alb` Ingress | 对象能建，但控制器拒绝处理（`namespaceSelector of IngressClassParams alb mismatch`），**没有建出 ALB** |
-| 用旧的 `kubernetes.io/ingress.class: alb` 注解（绕过上一条的命名空间限制） | **被拒**（`qwenctl-public-alb-waf`） |
-| 公网 Ingress 的 `wafv2-acl-arn` 写 `none`；写别的 region（us-east-1）的 WebACL ARN | 都**被拒**（`qwenctl-public-alb-waf`） |
-| 公网 Ingress 的 `wafv2-acl-arn` 写别的账号的 WebACL ARN | **被拒**（`qwenctl-public-alb-waf`） |
-| 在 `qwen-vl`、`monitoring`、`keda`、`kube-system` 里建带 `loadBalancerClass` 的 NLB Service | 4 个命名空间都**被拒**（`qwenctl-lb-service-class`） |
+| 用旧的 `kubernetes.io/ingress.class: alb` 注解（绕过上一条的命名空间限制） | **被拒**（`inferctl-public-alb-waf`） |
+| 公网 Ingress 的 `wafv2-acl-arn` 写 `none`；写别的 region（us-east-1）的 WebACL ARN | 都**被拒**（`inferctl-public-alb-waf`） |
+| 公网 Ingress 的 `wafv2-acl-arn` 写别的账号的 WebACL ARN | **被拒**（`inferctl-public-alb-waf`） |
+| 在 `qwen-vl`、`monitoring`、`keda`、`kube-system` 里建带 `loadBalancerClass` 的 NLB Service | 4 个命名空间都**被拒**（`inferctl-lb-service-class`） |
 
 对照（应该允许的）：公网 Ingress 带本 region 的正确 WebACL ARN、internal Ingress 不带 WAF、`default` 里带 `loadBalancerClass` 的 NLB Service，都能创建。
 后 4 行反向测试和对照组是在护栏加强之后补测的，用 `kubectl apply --dry-run=server`：准入策略会真实求值，但不会创建对象。

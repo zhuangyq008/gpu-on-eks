@@ -120,7 +120,7 @@ def build_record(pod, nodeclaims, events, log_text, now):
     return {
         "status": "ready" if ready else "stuck",
         "pod": pod["metadata"]["name"],
-        "profile": pod["metadata"]["labels"].get("qwenctl/gpu-profile"),
+        "profile": pod["metadata"]["labels"].get("inferctl/gpu-profile"),
         "path": "cold" if cold or not node else "warm",
         "node": node,
         "instance_type": labels.get("node.kubernetes.io/instance-type"),

@@ -51,7 +51,7 @@ function nodegroupId(template: Template): string {
 }
 
 const SYSTEM_PLACEMENT = {
-  nodeSelector: { 'qwenctl/node-role': 'system' },
+  nodeSelector: { 'inferctl/node-role': 'system' },
   tolerations: [{ key: 'CriticalAddonsOnly', operator: 'Exists' }],
 };
 

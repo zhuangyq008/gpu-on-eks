@@ -14,5 +14,5 @@ cdk.context.json
 coverage/
 *.js.map
 
-# qwenctl 本地生成的部署配置（含账号信息）
-.qwenctl/
+# inferctl 本地生成的部署配置（含账号信息）
+.inferctl/

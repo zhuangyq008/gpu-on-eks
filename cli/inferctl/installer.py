@@ -1,7 +1,7 @@
 """客户端安装流程（docs/03 §1.2）：按阶段执行，每个阶段都可以重复执行。
 
 AWS 资源走 CloudFormation（cdk deploy，服务端执行）；集群内组件由本机执行 helm/kubectl。
-CloudShell 断线后运行 ./qwenctl deploy --resume，从第一个未完成的阶段继续。
+CloudShell 断线后运行 ./inferctl deploy --resume，从第一个未完成的阶段继续。
 """
 
 from __future__ import annotations
@@ -114,7 +114,7 @@ def _cdk_deploy(ctx: InstallContext) -> None:
             "deploy",
             "--all",
             "--require-approval",
-            "never",  # 客户已经在 qwenctl 的确认页确认过
+            "never",  # 客户已经在 inferctl 的确认页确认过
             "--progress",
             "events",
             "-c",
@@ -163,7 +163,7 @@ def karpenter_values(name: str, region: str, interruption_queue: str) -> Dict[st
         "replicas": 2,
         "serviceAccount": {"name": "karpenter"},
         # 跑在系统节点组上（Karpenter 不能管理自己所在的节点）
-        "nodeSelector": {"qwenctl/node-role": "system"},
+        "nodeSelector": {"inferctl/node-role": "system"},
         "tolerations": [{"key": "CriticalAddonsOnly", "operator": "Exists"}],
         "controller": {
             # 节点 IMDS hop limit = 1，Pod 读不到 IMDS，region 必须显式给出
@@ -401,11 +401,11 @@ def _kubectl(ctx: InstallContext, *args: str) -> List[str]:
     return [ctx.tools["kubectl"], "--kubeconfig", ctx.paths.kubeconfig, *args]
 
 
-FIELD_MANAGER = "qwenctl"
-# Deployment 的 replicas 由单独的 field manager 持有：qwenctl 的 apply 省略 replicas（交给 KEDA），
-# 如果 replicas 只归 qwenctl 所有，server-side apply 会把它删掉、回到默认的 1——回退 profile 就会
+FIELD_MANAGER = "inferctl"
+# Deployment 的 replicas 由单独的 field manager 持有：inferctl 的 apply 省略 replicas（交给 KEDA），
+# 如果 replicas 只归 inferctl 所有，server-side apply 会把它删掉、回到默认的 1——回退 profile 就会
 # 平白拉起一台 GPU 节点。见 Kubernetes 文档「Server-Side Apply → Transferring ownership」
-REPLICAS_MANAGER = "qwenctl-replicas"
+REPLICAS_MANAGER = "inferctl-replicas"
 
 
 def _apply(ctx: InstallContext, manifests: Sequence[Mapping[str, Any]], manager: str = FIELD_MANAGER) -> None:
@@ -705,7 +705,7 @@ def _wait_for_serving(ctx: InstallContext, ns: str) -> List[Mapping[str, Any]]:
 def _expected_cache_keys(deployments: Sequence[Mapping[str, Any]]) -> Dict[str, str]:
     """按配置刚生成的 Deployment 里，每个 profile 的缓存 key。"""
     return {
-        d["metadata"]["labels"]["qwenctl/gpu-profile"]: d["spec"]["template"]["metadata"]["annotations"][
+        d["metadata"]["labels"]["inferctl/gpu-profile"]: d["spec"]["template"]["metadata"]["annotations"][
             compile_cache.ANNOTATION
         ]
         for d in deployments

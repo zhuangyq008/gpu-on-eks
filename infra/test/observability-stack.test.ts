@@ -29,7 +29,7 @@ describe('可观测性栈', () => {
     template.resourceCountIs('AWS::Logs::LogGroup', 4);
     for (const [kind, days] of Object.entries({ app: 14, platform: 14, events: 14, coldstart: 90 })) {
       template.hasResourceProperties('AWS::Logs::LogGroup', {
-        LogGroupName: `/qwenctl/qwen-vl/${kind}`,
+        LogGroupName: `/inferctl/qwen-vl/${kind}`,
         RetentionInDays: days,
       });
     }
@@ -90,7 +90,7 @@ describe('可观测性栈', () => {
   });
 
   test('指标名和 observer 写入的一致', () => {
-    const script = 'import sys,json; sys.path.insert(0, "qwenctl/assets/observer"); import metrics; print(json.dumps(metrics.all_names()))';
+    const script = 'import sys,json; sys.path.insert(0, "inferctl/assets/observer"); import metrics; print(json.dumps(metrics.all_names()))';
     const names: unknown = JSON.parse(execFileSync('python3', ['-c', script], { cwd: CLI_DIR, encoding: 'utf-8' }));
     expect([...METRICS].sort()).toEqual(names);
   });

@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from qwenctl.runner import CommandError, SubprocessRunner
+from inferctl.runner import CommandError, SubprocessRunner
 
 
 def test_capture_and_env(tmp_path):
@@ -32,7 +32,7 @@ def test_failure_raises_with_output():
 
 def test_missing_command():
     with pytest.raises(CommandError) as info:
-        SubprocessRunner({}).run(["definitely-not-a-real-command-qwenctl"])
+        SubprocessRunner({}).run(["definitely-not-a-real-command-inferctl"])
     assert info.value.returncode == 127
 
 
@@ -101,7 +101,7 @@ class _FailingOut:
 
 @pytest.mark.parametrize("error", [OSError(28, "No space left on device"), KeyboardInterrupt()])
 def test_stream_reaps_the_child_when_writing_fails(error):
-    from qwenctl import runner as runner_module
+    from inferctl import runner as runner_module
 
     # 子进程一直写：如果出错时没有 kill，wait() 会一直等下去（测试会超时）
     forever = [sys.executable, "-c", "import sys\nwhile True: sys.stdout.buffer.write(b'x' * 65536)"]
@@ -110,7 +110,7 @@ def test_stream_reaps_the_child_when_writing_fails(error):
 
 
 def test_run_to_file_removes_the_file_when_writing_fails(tmp_path, monkeypatch):
-    from qwenctl import runner as runner_module
+    from inferctl import runner as runner_module
 
     def disk_full(*_args, **_kwargs):
         raise OSError(28, "No space left on device")

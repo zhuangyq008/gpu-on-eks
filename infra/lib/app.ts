@@ -56,7 +56,7 @@ export function buildStacks(app: cdk.App, config: DeploymentConfig, versions: Ve
 }
 
 function applyTags(app: cdk.App, config: DeploymentConfig): void {
-  cdk.Tags.of(app).add('qwenctl:deployment', config.name);
+  cdk.Tags.of(app).add('inferctl:deployment', config.name);
   for (const [key, value] of Object.entries(config.advanced.compliance.tags)) {
     cdk.Tags.of(app).add(key, value);
   }

@@ -1,5 +1,5 @@
-from qwenctl.endpoints import plan_endpoints, wanted_interface_endpoints
-from qwenctl.models import FeatureChoice, NetworkChoice, SubnetRef
+from inferctl.endpoints import plan_endpoints, wanted_interface_endpoints
+from inferctl.models import FeatureChoice, NetworkChoice, SubnetRef
 
 from .conftest import SERVICE_ZONES
 

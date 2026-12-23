@@ -4,7 +4,7 @@
 
 - 读：vLLM Pod 的 initContainer（复用 vLLM 镜像，不多拉镜像）从 S3 恢复到 CACHE_ROOT；没有缓存就冷编译。
 - 写：缓存里有生成的代码，被投毒等于在之后所有 vLLM Pod 里执行代码。所以 vLLM 的角色只读；
-  由 qwenctl 用部署者自己的凭证，在 serving 阶段从刚就绪的 Pod 里打包上传（installer._capture_compile_caches）。
+  由 inferctl 用部署者自己的凭证，在 serving 阶段从刚就绪的 Pod 里打包上传（installer._capture_compile_caches）。
 - key：镜像 digest、模型 revision、profile（决定 GPU 型号）、vLLM 参数、缓存格式版本的哈希。
   任何一个变了就是新 key，旧缓存不会被误用。
 - 上传前（check_archive）和恢复时（assets/compile_cache_restore.py）用同一套规则和上限：
@@ -30,7 +30,7 @@ MOUNT = "/models"
 CACHE_ROOT = f"{MOUNT}/vllm-cache"
 VLLM_CONTAINER = "vllm"
 
-ANNOTATION = "qwenctl/compile-cache"
+ANNOTATION = "inferctl/compile-cache"
 ARCHIVE = "vllm-cache.tar.gz"
 # 缓存的打包方式或内容约定变了就加 1，让所有旧缓存失效
 FORMAT = 1
@@ -86,9 +86,9 @@ def restore_container(
 ) -> Manifest:
     env = {
         "AWS_REGION": region,
-        "QWENCTL_CACHE_MAX_BYTES": str(MAX_ARCHIVE_BYTES),
-        "QWENCTL_CACHE_MAX_MEMBERS": str(MAX_MEMBERS),
-        "QWENCTL_CACHE_MAX_UNPACKED": str(MAX_UNPACKED_BYTES),
+        "INFERCTL_CACHE_MAX_BYTES": str(MAX_ARCHIVE_BYTES),
+        "INFERCTL_CACHE_MAX_MEMBERS": str(MAX_MEMBERS),
+        "INFERCTL_CACHE_MAX_UNPACKED": str(MAX_UNPACKED_BYTES),
     }
     return {
         "name": "restore-compile-cache",

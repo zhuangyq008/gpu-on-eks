@@ -1,5 +1,5 @@
 /**
- * 读取仓库根目录的 versions.json（与 qwenctl 共用的锁定版本）。
+ * 读取仓库根目录的 versions.json（与 inferctl 共用的锁定版本）。
  */
 import * as fs from 'fs';
 import * as path from 'path';

@@ -70,7 +70,7 @@ describe('新建 VPC', () => {
 
   test('打上部署名 tag', () => {
     template.hasResourceProperties('AWS::EC2::VPC', {
-      Tags: Match.arrayWith([{ Key: 'qwenctl:deployment', Value: 'qwen-vl' }]),
+      Tags: Match.arrayWith([{ Key: 'inferctl:deployment', Value: 'qwen-vl' }]),
     });
   });
 });

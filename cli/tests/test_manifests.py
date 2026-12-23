@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from qwenctl.manifests import ManifestError, gpu_limit, render
+from inferctl.manifests import ManifestError, gpu_limit, render
 
 from .sample_config import generate
 
@@ -47,7 +47,7 @@ def test_nodeclass_uses_stack_outputs_pinned_ami_and_imdsv2(manifests):
     assert spec["metadataOptions"]["httpTokens"] == "required"
     assert spec["metadataOptions"]["httpPutResponseHopLimit"] == 1
     assert all(d["ebs"]["encrypted"] for d in spec["blockDeviceMappings"])
-    assert spec["tags"]["qwenctl:deployment"] == "qwen-vl"
+    assert spec["tags"]["inferctl:deployment"] == "qwen-vl"
 
 
 def test_gpu_nodes_pull_images_onto_local_nvme_with_parallel_soci(manifests):
@@ -145,6 +145,6 @@ def test_missing_outputs():
 
 def test_customer_tags_cannot_override_deployment_tag():
     config = json.loads(generate("new"))
-    config["advanced"]["compliance"]["tags"] = {"qwenctl:deployment": "spoofed", "CostCenter": "mfg"}
+    config["advanced"]["compliance"]["tags"] = {"inferctl:deployment": "spoofed", "CostCenter": "mfg"}
     tags = render(config, OUTPUTS, "v1")[0]["spec"]["tags"]
-    assert tags == {"CostCenter": "mfg", "qwenctl:deployment": "qwen-vl"}
+    assert tags == {"CostCenter": "mfg", "inferctl:deployment": "qwen-vl"}

@@ -4,8 +4,8 @@ import stat
 
 import pytest
 
-from qwenctl.advanced import load_advanced
-from qwenctl.models import (
+from inferctl.advanced import load_advanced
+from inferctl.models import (
     AccessChoice,
     Answers,
     CapacityChoice,
@@ -14,8 +14,8 @@ from qwenctl.models import (
     FeatureChoice,
     NetworkChoice,
 )
-from qwenctl.preflight import run_preflight
-from qwenctl.store import default_path, save_config
+from inferctl.preflight import run_preflight
+from inferctl.store import default_path, save_config
 
 
 def _config(gw):
@@ -43,8 +43,8 @@ def _config(gw):
 def test_save_to_default_path_under_home(gw, tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     path = save_config(_config(gw))
-    assert path == default_path("qwen-vl") == str(tmp_path / ".qwenctl" / "qwen-vl" / "config.json")
-    assert stat.S_IMODE(os.stat(tmp_path / ".qwenctl" / "qwen-vl").st_mode) == 0o700
+    assert path == default_path("qwen-vl") == str(tmp_path / ".inferctl" / "qwen-vl" / "config.json")
+    assert stat.S_IMODE(os.stat(tmp_path / ".inferctl" / "qwen-vl").st_mode) == 0o700
     with open(path, encoding="utf-8") as handle:
         data = json.load(handle)
     assert data["access"] == {
@@ -76,7 +76,7 @@ def test_failed_write_leaves_no_partial_file(gw, tmp_path, monkeypatch):
     def boom(*args, **kwargs):
         raise OSError("disk full")
 
-    monkeypatch.setattr("qwenctl.store.os.replace", boom)
+    monkeypatch.setattr("inferctl.store.os.replace", boom)
     with pytest.raises(OSError):
         save_config(_config(gw), str(target))
     assert json.loads(target.read_text(encoding="utf-8")) == {"name": "old"}

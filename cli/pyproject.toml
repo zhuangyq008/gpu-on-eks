@@ -1,5 +1,5 @@
 [project]
-name = "qwenctl"
+name = "inferctl"
 version = "0.1.0"
 description = "Qwen-VL on EKS 交互式部署工具（在客户 CloudShell 中运行）"
 requires-python = ">=3.9"
@@ -11,8 +11,8 @@ testpaths = ["tests"]
 addopts = "-q"
 
 [tool.coverage.run]
-source = ["qwenctl"]
-omit = ["qwenctl/__main__.py"]
+source = ["inferctl"]
+omit = ["inferctl/__main__.py"]
 
 [tool.coverage.report]
 show_missing = true

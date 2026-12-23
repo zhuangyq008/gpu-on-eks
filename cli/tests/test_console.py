@@ -1,6 +1,6 @@
 import pytest
 
-from qwenctl.console import Aborted
+from inferctl.console import Aborted
 
 from .conftest import make_console
 

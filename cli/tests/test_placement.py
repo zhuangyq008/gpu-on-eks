@@ -6,15 +6,15 @@ import json
 
 import pytest
 
-from qwenctl.advanced import ConfigError, load_advanced
-from qwenctl.cli import _check_scaling
-from qwenctl.installer import run_install
-from qwenctl.manifests import render
-from qwenctl.placement import gpu_zone, preferred_zone
-from qwenctl.preflight import run_preflight
-from qwenctl.questions import ask_az_affinity
-from qwenctl.serving import vllm_deployments
-from qwenctl.versions import load_versions
+from inferctl.advanced import ConfigError, load_advanced
+from inferctl.cli import _check_scaling
+from inferctl.installer import run_install
+from inferctl.manifests import render
+from inferctl.placement import gpu_zone, preferred_zone
+from inferctl.preflight import run_preflight
+from inferctl.questions import ask_az_affinity
+from inferctl.serving import vllm_deployments
+from inferctl.versions import load_versions
 
 from .conftest import make_console
 from .sample_config import generate

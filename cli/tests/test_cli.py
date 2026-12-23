@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from qwenctl.cli import (
+from inferctl.cli import (
     EXIT_ABORTED,
     EXIT_AWS_ERROR,
     EXIT_CONFIG_ERROR,
@@ -15,7 +15,7 @@ from qwenctl.cli import (
     EXIT_UNEXPECTED,
     main,
 )
-from qwenctl.gateway import GatewayError
+from inferctl.gateway import GatewayError
 
 from .conftest import FakeGateway, RecordingInstall, make_console
 
@@ -157,7 +157,7 @@ def test_interactive_deploy_runs_install_with_saved_config(gw, tmp_path, monkeyp
     assert main(["deploy"], _factory(replace(gw, stacks=stacks)), con, install) == EXIT_OK
     (request,) = install.requests
     assert request.name == "qwen-vl" and request.cdk_bootstrapped is True and request.resume is False
-    assert request.config_path == str(tmp_path / ".qwenctl" / "qwen-vl" / "config.json")
+    assert request.config_path == str(tmp_path / ".inferctl" / "qwen-vl" / "config.json")
     assert request.config["gpu"]["maxReplicas"] == 8
     assert "部署完成：qwen-vl" in out.getvalue()
 
@@ -196,7 +196,7 @@ def test_plan_never_installs(gw, tmp_path, monkeypatch):
 
 
 def test_install_failure_points_to_resume(gw, tmp_path, monkeypatch):
-    from qwenctl.installer import InstallError
+    from inferctl.installer import InstallError
 
     monkeypatch.setenv("HOME", str(tmp_path))
     install = RecordingInstall(InstallError("karpenter", "helm 失败"))
@@ -204,7 +204,7 @@ def test_install_failure_points_to_resume(gw, tmp_path, monkeypatch):
     assert main(["deploy", "--yes", "--approve"], _factory(gw), con, install) == EXIT_INSTALL_FAILED
     text = out.getvalue()
     assert "部署在「karpenter」阶段失败：helm 失败" in text
-    assert "./qwenctl deploy --name qwen-vl --resume" in text
+    assert "./inferctl deploy --name qwen-vl --resume" in text
 
 
 def test_resume_uses_saved_config(gw, tmp_path, monkeypatch):
@@ -234,7 +234,7 @@ def test_resume_refuses_other_account_or_tampered_config(gw, tmp_path, monkeypat
     con, out = make_console()
     assert main(["deploy", "--resume"], _factory(other), con, RecordingInstall()) == EXIT_CONFIG_ERROR
     assert "当前登录的是 999999999999" in out.getvalue()
-    path = tmp_path / ".qwenctl" / "qwen-vl" / "config.json"
+    path = tmp_path / ".inferctl" / "qwen-vl" / "config.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     path.write_text(json.dumps({**data, "region": "--endpoint-url=http://evil"}), encoding="utf-8")
     con, out = make_console()
@@ -246,9 +246,9 @@ def test_update_reruns_all_phases_and_migrates_old_config(gw, tmp_path, monkeypa
     monkeypatch.setenv("HOME", str(tmp_path))
     con, _ = make_console(assume_defaults=True)
     assert main(["deploy", "--yes"], _factory(gw), con) == EXIT_OK
-    path = tmp_path / ".qwenctl" / "qwen-vl" / "config.json"
+    path = tmp_path / ".inferctl" / "qwen-vl" / "config.json"
     old = json.loads(path.read_text(encoding="utf-8"))
-    old.pop("serving")  # 模拟旧版本 qwenctl 保存的配置
+    old.pop("serving")  # 模拟旧版本 inferctl 保存的配置
     old["gpu"].update(minReplicas=1, maxReplicas=1)
     path.write_text(json.dumps(old), encoding="utf-8")
     install = RecordingInstall()
@@ -272,7 +272,7 @@ def test_resume_and_update_are_exclusive(gw):
 
 
 def test_migrate_fills_profile_sizing_from_catalog_without_overriding():
-    from qwenctl.models import migrate_config
+    from inferctl.models import migrate_config
 
     old = {
         "gpu": {"profiles": [{"name": "g6-tp2"}, {"name": "g7e-1gpu", "podCpu": "4"}, {"name": "unknown"}]},
@@ -293,7 +293,7 @@ def test_resume_rejects_tampered_serving_names(gw, tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     con, _ = make_console(assume_defaults=True)
     assert main(["deploy", "--yes"], _factory(gw), con) == EXIT_OK
-    path = tmp_path / ".qwenctl" / "qwen-vl" / "config.json"
+    path = tmp_path / ".inferctl" / "qwen-vl" / "config.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["serving"]["namespace"] = "../kube-system"
     path.write_text(json.dumps(data), encoding="utf-8")
@@ -303,7 +303,7 @@ def test_resume_rejects_tampered_serving_names(gw, tmp_path, monkeypatch):
 
 
 def test_migrate_fills_new_advanced_defaults_but_keeps_customer_values():
-    from qwenctl.models import migrate_config
+    from inferctl.models import migrate_config
 
     old = {
         "gpu": {"profiles": []},
@@ -319,7 +319,7 @@ def test_update_revalidates_hand_edited_advanced_config(gw, tmp_path, monkeypatc
     monkeypatch.setenv("HOME", str(tmp_path))
     con, _ = make_console(assume_defaults=True)
     assert main(["deploy", "--yes"], _factory(gw), con) == EXIT_OK
-    path = tmp_path / ".qwenctl" / "qwen-vl" / "config.json"
+    path = tmp_path / ".inferctl" / "qwen-vl" / "config.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["advanced"]["serving"]["gpu_memory_utilization"] = 1.5
     path.write_text(json.dumps(data), encoding="utf-8")
@@ -332,7 +332,7 @@ def test_resume_rejects_tampered_profile_names(gw, tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     con, _ = make_console(assume_defaults=True)
     assert main(["deploy", "--yes"], _factory(gw), con) == EXIT_OK
-    path = tmp_path / ".qwenctl" / "qwen-vl" / "config.json"
+    path = tmp_path / ".inferctl" / "qwen-vl" / "config.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["gpu"]["profiles"][0]["name"] = 'g7e"} or vector(99) #'
     path.write_text(json.dumps(data), encoding="utf-8")
@@ -356,7 +356,7 @@ def test_resume_rejects_tampered_gpu_numbers(gw, tmp_path, monkeypatch, tamper):
     monkeypatch.setenv("HOME", str(tmp_path))
     con, _ = make_console(assume_defaults=True)
     assert main(["deploy", "--yes"], _factory(gw), con) == EXIT_OK
-    path = tmp_path / ".qwenctl" / "qwen-vl" / "config.json"
+    path = tmp_path / ".inferctl" / "qwen-vl" / "config.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     tamper(data)
     path.write_text(json.dumps(data), encoding="utf-8")
@@ -370,7 +370,7 @@ def test_resume_rejects_c_sla_for_unknown_profile_before_installing(gw, tmp_path
     monkeypatch.setenv("HOME", str(tmp_path))
     con, _ = make_console(assume_defaults=True)
     assert main(["deploy", "--yes"], _factory(gw), con) == EXIT_OK
-    path = tmp_path / ".qwenctl" / "qwen-vl" / "config.json"
+    path = tmp_path / ".inferctl" / "qwen-vl" / "config.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["advanced"]["scaling"]["c_sla"] = {"g7e-1gpus": 40}
     path.write_text(json.dumps(data), encoding="utf-8")
@@ -385,7 +385,7 @@ def test_resume_rejects_overlapping_bucket_prefixes(gw, tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     con, _ = make_console(assume_defaults=True)
     assert main(["deploy", "--yes"], _factory(gw), con) == EXIT_OK
-    path = tmp_path / ".qwenctl" / "qwen-vl" / "config.json"
+    path = tmp_path / ".inferctl" / "qwen-vl" / "config.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     data["serving"]["compileCachePrefix"] = "models/cache/"
     path.write_text(json.dumps(data), encoding="utf-8")

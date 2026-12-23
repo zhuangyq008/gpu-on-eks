@@ -1,4 +1,4 @@
-"""客户端工具：下载 versions.json 锁定版本的 kubectl / helm 到 ~/.qwenctl/bin，并校验 sha256。
+"""客户端工具：下载 versions.json 锁定版本的 kubectl / helm 到 ~/.inferctl/bin，并校验 sha256。
 
 sha256 写在 versions.json 里（发布交付包时确定），不从下载源现取：下载源被篡改时也能发现。
 """

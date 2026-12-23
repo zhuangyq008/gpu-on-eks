@@ -1,5 +1,5 @@
 /**
- * 契约测试：让 Python 端（qwenctl）真实生成配置，再交给 zod 校验和 CDK synth。
+ * 契约测试：让 Python 端（inferctl）真实生成配置，再交给 zod 校验和 CDK synth。
  * 两边任何一边改了字段，这里会先失败。
  */
 import { execFileSync } from 'child_process';
@@ -18,7 +18,7 @@ function generate(mode: 'new' | 'existing'): unknown {
   return JSON.parse(stdout);
 }
 
-describe('qwenctl → CDK 契约', () => {
+describe('inferctl → CDK 契约', () => {
   test('新建 VPC 的配置能通过校验并 synth', () => {
     const config = parseConfig(generate('new'));
     expect(config.network.mode).toBe('new');

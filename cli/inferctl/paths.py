@@ -1,7 +1,7 @@
-"""本地文件位置：~/.qwenctl/（CloudShell 的 $HOME 跨会话保留）。
+"""本地文件位置：~/.inferctl/（CloudShell 的 $HOME 跨会话保留）。
 
-每个部署一个目录：~/.qwenctl/<name>/{config.json, outputs.json, kubeconfig, state.json}
-工具放在 ~/.qwenctl/bin/（按版本命名，多个部署共用）。
+每个部署一个目录：~/.inferctl/<name>/{config.json, outputs.json, kubeconfig, state.json}
+工具放在 ~/.inferctl/bin/（按版本命名，多个部署共用）。
 """
 
 from __future__ import annotations
@@ -15,12 +15,12 @@ INFRA_DIR = os.path.join(REPO_ROOT, "infra")
 VERSIONS_FILE = os.path.join(REPO_ROOT, "versions.json")
 
 
-def qwenctl_home(home: Optional[str] = None) -> str:
-    return os.path.join(home or os.path.expanduser("~"), ".qwenctl")
+def inferctl_home(home: Optional[str] = None) -> str:
+    return os.path.join(home or os.path.expanduser("~"), ".inferctl")
 
 
 def bin_dir(home: Optional[str] = None) -> str:
-    return os.path.join(qwenctl_home(home), "bin")
+    return os.path.join(inferctl_home(home), "bin")
 
 
 @dataclass(frozen=True)
@@ -29,7 +29,7 @@ class DeploymentPaths:
 
     @classmethod
     def for_name(cls, name: str, home: Optional[str] = None) -> DeploymentPaths:
-        return cls(os.path.join(qwenctl_home(home), name))
+        return cls(os.path.join(inferctl_home(home), name))
 
     @property
     def config(self) -> str:

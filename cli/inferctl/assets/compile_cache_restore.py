@@ -5,7 +5,7 @@
 vLLM 从干净的状态冷编译，不能挡住启动。
 
 只放行普通文件和目录（缓存里不会有链接；tarfile data 过滤器已知的绕过都和链接有关），
-路径不能指向目录外，成员数和解压后大小有上限。上限由 qwenctl 通过环境变量传入（和上传前的检查用同一份）。
+路径不能指向目录外，成员数和解压后大小有上限。上限由 inferctl 通过环境变量传入（和上传前的检查用同一份）。
 
 用法：python3 compile_cache_restore.py <bucket> <key> <cache_root>
 """
@@ -66,9 +66,9 @@ def restore(s3: Any, bucket: str, key: str, root: str, env: Mapping[str, str]) -
     except Exception as exc:  # noqa: BLE001 —— NoSuchKey、AccessDenied、网络：都退回冷编译
         code = (getattr(exc, "response", None) or {}).get("Error", {}).get("Code") or type(exc).__name__
         return f"没有可用的编译缓存（{code}），vLLM 会冷编译"
-    max_bytes = _limit(env, "QWENCTL_CACHE_MAX_BYTES", 512 * 1024**2)
+    max_bytes = _limit(env, "INFERCTL_CACHE_MAX_BYTES", 512 * 1024**2)
     limits = Limits(
-        _limit(env, "QWENCTL_CACHE_MAX_MEMBERS", 50_000), _limit(env, "QWENCTL_CACHE_MAX_UNPACKED", 1024**3)
+        _limit(env, "INFERCTL_CACHE_MAX_MEMBERS", 50_000), _limit(env, "INFERCTL_CACHE_MAX_UNPACKED", 1024**3)
     )
     with contextlib.closing(obj["Body"]):
         size = int(obj.get("ContentLength") or 0)

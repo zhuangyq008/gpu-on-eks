@@ -8,18 +8,18 @@ from dataclasses import replace
 
 import pytest
 
-from qwenctl.addons import (
+from inferctl.addons import (
     KEDA_NAMESPACE,
     PROMETHEUS_NAMESPACE,
     gp3_storage_class,
     load_balancer_controller_values,
 )
-from qwenctl.advanced import load_advanced
-from qwenctl.cli import EXIT_CONFIG_ERROR, EXIT_OK, main
-from qwenctl.gateway import HostedZone
-from qwenctl.models import migrate_config
-from qwenctl.preflight import run_preflight
-from qwenctl.questions import ask_external_dns, ask_web_ingress
+from inferctl.advanced import load_advanced
+from inferctl.cli import EXIT_CONFIG_ERROR, EXIT_OK, main
+from inferctl.gateway import HostedZone
+from inferctl.models import migrate_config
+from inferctl.preflight import run_preflight
+from inferctl.questions import ask_external_dns, ask_web_ingress
 
 from .conftest import FakeGateway, RecordingInstall, make_console
 from .sample_config import generate
@@ -91,7 +91,7 @@ def _saved(tmp_path, monkeypatch, gw, addons):
     monkeypatch.setenv("HOME", str(tmp_path))
     con, _ = make_console(assume_defaults=True)
     assert main(["deploy", "--yes"], lambda _region: gw, con) == EXIT_OK
-    path = tmp_path / ".qwenctl" / "qwen-vl" / "config.json"
+    path = tmp_path / ".inferctl" / "qwen-vl" / "config.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     path.write_text(json.dumps({**data, "addons": addons}), encoding="utf-8")
 
@@ -181,7 +181,7 @@ def test_load_balancer_controller_values():
     assert values["enableWaf"] is False  # WAF Classic 在马来西亚没有端点，只用 WAFv2
     assert values["serviceAccount"] == {"create": True, "name": "aws-load-balancer-controller"}
     assert values["replicaCount"] == 2 and values["podDisruptionBudget"] == {"maxUnavailable": 1}
-    assert values["nodeSelector"] == {"qwenctl/node-role": "system"}
+    assert values["nodeSelector"] == {"inferctl/node-role": "system"}
 
 
 def test_lbc_values_harden_defaults_and_protect_namespaces():
@@ -203,15 +203,15 @@ def _validations(manifest):
 
 
 def test_admission_policies_guard_load_balancers():
-    from qwenctl.addons import admission_policies
+    from inferctl.addons import admission_policies
 
     manifests = admission_policies("ap-southeast-5", ACCOUNT, ("qwen-vl",))
     kinds = [(m["kind"], m["metadata"]["name"]) for m in manifests]
     assert kinds == [
-        ("ValidatingAdmissionPolicy", "qwenctl-lb-service-class"),
-        ("ValidatingAdmissionPolicyBinding", "qwenctl-lb-service-class"),
-        ("ValidatingAdmissionPolicy", "qwenctl-public-alb-waf"),
-        ("ValidatingAdmissionPolicyBinding", "qwenctl-public-alb-waf"),
+        ("ValidatingAdmissionPolicy", "inferctl-lb-service-class"),
+        ("ValidatingAdmissionPolicyBinding", "inferctl-lb-service-class"),
+        ("ValidatingAdmissionPolicy", "inferctl-public-alb-waf"),
+        ("ValidatingAdmissionPolicyBinding", "inferctl-public-alb-waf"),
     ]
     service, _, ingress, binding = manifests
     assert service["spec"]["failurePolicy"] == "Fail"  # 在 API server 内部求值，不依赖控制器
@@ -235,14 +235,14 @@ def test_admission_policies_guard_load_balancers():
     ],
 )
 def test_admission_policies_reject_values_that_would_break_the_expressions(region, account):
-    from qwenctl.addons import admission_policies
+    from inferctl.addons import admission_policies
 
     with pytest.raises(ValueError):
         admission_policies(region, account)
 
 
 def test_load_balancer_services_are_denied_in_protected_namespaces():
-    from qwenctl.addons import admission_policies
+    from inferctl.addons import admission_policies
 
     class_rule, namespace_rule = _validations(admission_policies("ap-southeast-5", ACCOUNT, ("qwen-vl",))[0])
     assert "has(object.spec.loadBalancerClass)" in class_rule
@@ -253,7 +253,7 @@ def test_load_balancer_services_are_denied_in_protected_namespaces():
 
 
 def test_legacy_ingress_class_annotation_is_denied():
-    from qwenctl.addons import admission_policies
+    from inferctl.addons import admission_policies
 
     legacy, _ = _validations(admission_policies("ap-southeast-5", ACCOUNT)[2])
     # 旧注解不经过 IngressClassParams，命名空间限制会失效
@@ -262,7 +262,7 @@ def test_legacy_ingress_class_annotation_is_denied():
 
 
 def test_public_ingress_needs_a_real_web_acl_arn_in_this_region():
-    from qwenctl.addons import admission_policies
+    from inferctl.addons import admission_policies
 
     _, waf = _validations(admission_policies("ap-southeast-5", ACCOUNT)[2])
     assert "== 'internet-facing'" in waf
@@ -293,7 +293,7 @@ def test_zones_with_non_standard_names_are_not_offered():
 
 
 def test_hosted_zone_validation_matches_the_cdk_schema():
-    from qwenctl.names import is_hosted_zone
+    from inferctl.names import is_hosted_zone
 
     assert is_hosted_zone("Z0123456789ABC", "app.example.com")
     assert is_hosted_zone("Z0123456789ABC", "xn--fiqs8s.xn--55qx5d")  # 国际化域名（punycode）

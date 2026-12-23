@@ -1,6 +1,6 @@
 import pytest
 
-from qwenctl.capacity import (
+from inferctl.capacity import (
     HOURS_PER_MONTH,
     Quota,
     estimate_cost,
@@ -9,7 +9,7 @@ from qwenctl.capacity import (
     replica_upper_bound,
     validate_replicas,
 )
-from qwenctl.catalog import profile_by_name
+from inferctl.catalog import profile_by_name
 
 G7E = profile_by_name("g7e-1gpu")
 G6 = profile_by_name("g6-tp2")

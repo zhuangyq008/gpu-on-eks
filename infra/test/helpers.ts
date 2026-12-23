@@ -7,7 +7,7 @@ import { DeploymentConfig, parseConfig } from '../lib/config';
 
 export const FIXTURE_PATH = path.join(__dirname, 'fixtures', 'config.malaysia.json');
 
-/** qwenctl 对 ap-southeast-5 实际生成的配置（账号和身份已脱敏） */
+/** inferctl 对 ap-southeast-5 实际生成的配置（账号和身份已脱敏） */
 export function rawFixture(): Record<string, unknown> {
   return JSON.parse(fs.readFileSync(FIXTURE_PATH, 'utf-8')) as Record<string, unknown>;
 }

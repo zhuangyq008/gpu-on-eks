@@ -8,7 +8,7 @@
  *  (c) 上游那条无条件的安全组入站规则修改，限定到本集群 VPC 的安全组（ec2:Vpc）
  *  (d) elbv2.k8s.aws/cluster tag 条件从「有这个 tag」改成「tag 值是本集群名」
  *  (e) 创建安全组只能建在本集群 VPC 里
- *  (f) 删掉 WAF Classic（waf-regional）和 Shield 的 Action：qwenctl 安装时关掉了这两个功能
+ *  (f) 删掉 WAF Classic（waf-regional）和 Shield 的 Action：inferctl 安装时关掉了这两个功能
  * 上游结构变了（升级策略版本时）找不到要收紧的语句会直接报错，强制重新审查。
  */
 import * as crypto from 'crypto';
@@ -46,7 +46,7 @@ export interface PolicyScope {
 /**
  * (f) 删掉的服务。控制器只有在对应开关打开时才调用它们（v3.6.2 pkg/deploy/stack_deployer.go：
  * `if d.addonsConfig.WAFEnabled && ...`、`if d.addonsConfig.ShieldEnabled`），
- * qwenctl 的 Helm values 设了 enableWaf: false、enableShield: false。
+ * inferctl 的 Helm values 设了 enableWaf: false、enableShield: false。
  * 要恢复其中任何一个功能，必须同时改这里和 Helm values，否则控制器会在运行时 AccessDenied。
  * WAF Classic 在 ap-southeast-5 没有端点（waf-regional.ap-southeast-5.amazonaws.com 解析不到）；WAFv2 保留。
  */

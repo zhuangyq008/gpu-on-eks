@@ -2,7 +2,7 @@
   "name": "qwen-vl-infra",
   "version": "0.1.0",
   "private": true,
-  "description": "Qwen-VL on EKS 的 CDK 工程，输入是 qwenctl 生成的部署配置 JSON",
+  "description": "Qwen-VL on EKS 的 CDK 工程，输入是 inferctl 生成的部署配置 JSON",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",

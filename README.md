@@ -39,27 +39,27 @@
 
 ```bash
 cd gpu-on-eks
-./qwenctl preflight                  # 只做环境检查（只读）
-./qwenctl deploy                     # 环境检查 + 4 个问题 + 确认 → 部署
-./qwenctl deploy --resume            # 断线或失败后，从中断的阶段继续
-./qwenctl deploy --update            # 用保存的配置重新执行所有阶段（升级、改参数后）
-./qwenctl deploy --plan              # 只生成并保存配置，不部署
-./qwenctl deploy --yes --approve     # 无人值守：默认值 + 直接部署
-./qwenctl deploy --config config.yaml   # 带高级配置（需要 PyYAML）
+./inferctl preflight                  # 只做环境检查（只读）
+./inferctl deploy                     # 环境检查 + 4 个问题 + 确认 → 部署
+./inferctl deploy --resume            # 断线或失败后，从中断的阶段继续
+./inferctl deploy --update            # 用保存的配置重新执行所有阶段（升级、改参数后）
+./inferctl deploy --plan              # 只生成并保存配置，不部署
+./inferctl deploy --yes --approve     # 无人值守：默认值 + 直接部署
+./inferctl deploy --config config.yaml   # 带高级配置（需要 PyYAML）
 
-export KUBECONFIG=~/.qwenctl/qwen-vl/kubeconfig   # 部署完成后操作集群
+export KUBECONFIG=~/.inferctl/qwen-vl/kubeconfig   # 部署完成后操作集群
 ```
 
 调用服务、部署业务、调整副本、暂停 GPU、[换成其他开源模型](docs/04-architecture-and-operations.md#59-模型来源与换成其他模型)、清理环境、排查问题，见 [04 §5、§6](docs/04-architecture-and-operations.md#5-使用手册)。
-**请备份 `~/.qwenctl/qwen-vl/config.json`**：这是更新和续跑用的唯一一份配置。**已有部署只用 `--resume` / `--update`**：再运行不带参数的 `deploy` 会被拒绝，以免覆盖这份配置。
+**请备份 `~/.inferctl/qwen-vl/config.json`**：这是更新和续跑用的唯一一份配置。**已有部署只用 `--resume` / `--update`**：再运行不带参数的 `deploy` 会被拒绝，以免覆盖这份配置。
 
 ## 目录
 
 ```
-qwenctl              CloudShell 里的启动脚本
-cli/qwenctl/         交互式部署工具（Python 3.9+，只依赖 boto3）
+inferctl              CloudShell 里的启动脚本
+cli/inferctl/         交互式部署工具（Python 3.9+，只依赖 boto3）
 cli/tests/           单元测试（pytest，用假的 AWS 访问层，不访问网络）
-infra/               CDK TypeScript 工程，输入是 qwenctl 生成的部署配置 JSON
+infra/               CDK TypeScript 工程，输入是 inferctl 生成的部署配置 JSON
 e2e/                 验收脚本（在 vLLM 容器里运行的推理测试）
 docs/                架构、使用手册、测试报告、设计文档
 versions.json        所有锁定版本（工具、chart、镜像 digest、默认模型 revision）
@@ -73,7 +73,7 @@ cd cli && python3 -m pytest --cov
 
 # CDK
 cd infra && npm ci && npm run typecheck && npx jest --coverage
-npm run build && npx cdk synth -c configFile=$HOME/.qwenctl/qwen-vl/config.json
+npm run build && npx cdk synth -c configFile=$HOME/.inferctl/qwen-vl/config.json
 
 # 锁定版本（Python 和 CDK 共用）
 cat versions.json

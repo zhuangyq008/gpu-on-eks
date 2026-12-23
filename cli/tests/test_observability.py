@@ -6,11 +6,11 @@ import json
 
 import pytest
 
-from qwenctl import observability
-from qwenctl.advanced import ConfigError, validate
-from qwenctl.installer import run_install
-from qwenctl.models import migrate_config
-from qwenctl.versions import load_versions
+from inferctl import observability
+from inferctl.advanced import ConfigError, validate
+from inferctl.installer import run_install
+from inferctl.models import migrate_config
+from inferctl.versions import load_versions
 
 from .sample_config import generate
 from .test_installer import FakeRunner, _ctx, _items
@@ -42,7 +42,7 @@ def test_fluent_bit_collects_only_platform_logs_by_default():
     manifests = observability.manifests(_config(), VERSIONS)
     conf = _find(manifests, "ConfigMap", "fluent-bit")["data"]["fluent-bit.conf"]
     assert "Path             /var/log/containers/*_qwen-vl_*.log\n" in conf
-    assert "log_group_name      /qwenctl/qwen-vl/app" in conf and "auto_create_group   Off" in conf
+    assert "log_group_name      /inferctl/qwen-vl/app" in conf and "auto_create_group   Off" in conf
     assert "/var/log/containers/*_kube-system_*.log" not in conf
     spec = _find(manifests, "DaemonSet", "fluent-bit")["spec"]["template"]["spec"]
     terms = spec["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]
@@ -83,8 +83,8 @@ def test_disabled_removes_collectors(tmp_path):
     ctx, out = _ctx(tmp_path, runner, config=_config(enabled=False))
     run_install(ctx, resume=False)
     commands = runner.commands()
-    assert any("delete namespace qwenctl-observability --ignore-not-found" in c for c in commands)
-    assert any("delete clusterrole,clusterrolebinding qwenctl-observer" in c for c in commands)
+    assert any("delete namespace inferctl-observability --ignore-not-found" in c for c in commands)
+    assert any("delete clusterrole,clusterrolebinding inferctl-observer" in c for c in commands)
     assert "没有启用 CloudWatch 可观测性" in out.getvalue()
 
 

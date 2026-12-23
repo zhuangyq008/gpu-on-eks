@@ -361,7 +361,7 @@ def _existing_deployment(gw: AwsGateway, name: str) -> Tuple[bool, Checks]:
     if status.endswith("_IN_PROGRESS"):
         return True, (Check(FAIL, f"名为 {name} 的部署正在变更中（{status}）", "请等它完成后再运行"),)
     return True, (
-        Check(INFO, f"已存在名为 {name} 的部署", "更新请用 ./qwenctl deploy --update，断线续跑用 --resume"),
+        Check(INFO, f"已存在名为 {name} 的部署", "更新请用 ./inferctl deploy --update，断线续跑用 --resume"),
     )
 
 

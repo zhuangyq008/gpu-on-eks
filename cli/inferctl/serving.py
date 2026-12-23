@@ -153,7 +153,7 @@ def sync_job(config: Mapping[str, Any], versions: Mapping[str, Any], bucket: str
                         "runAsUser": SYNC_USER,
                         "runAsGroup": SYNC_USER,
                     },
-                    "nodeSelector": {"qwenctl/node-role": "general", "kubernetes.io/arch": "amd64"},
+                    "nodeSelector": {"inferctl/node-role": "general", "kubernetes.io/arch": "amd64"},
                     "containers": [
                         {
                             "name": "sync",
@@ -248,7 +248,7 @@ def vllm_deployment(
     profile: Mapping[str, Any],
     replicas: Optional[int],
 ) -> Manifest:
-    labels = {**APP_LABEL, "qwenctl/gpu-profile": profile["name"]}
+    labels = {**APP_LABEL, "inferctl/gpu-profile": profile["name"]}
     gpus = profile["tensorParallel"]
     image, args = image_ref(versions), vllm_args(config, versions, bucket, profile)
     cache_key = compile_cache.cache_key(
@@ -297,11 +297,11 @@ def vllm_deployment(
             "strategy": {"type": "RollingUpdate", "rollingUpdate": {"maxSurge": 0, "maxUnavailable": 1}},
             "selector": {"matchLabels": labels},
             "template": {
-                # qwenctl 从就绪的 Pod 上读这个 key，把它冷编译出来的缓存存到 S3
+                # inferctl 从就绪的 Pod 上读这个 key，把它冷编译出来的缓存存到 S3
                 "metadata": {"labels": labels, "annotations": {compile_cache.ANNOTATION: cache_key}},
                 "spec": {
                     "serviceAccountName": config["serving"]["vllmServiceAccount"],
-                    "nodeSelector": {"qwenctl/gpu-profile": profile["name"]},
+                    "nodeSelector": {"inferctl/gpu-profile": profile["name"]},
                     "tolerations": [{"key": "nvidia.com/gpu", "operator": "Exists", "effect": "NoSchedule"}],
                     **_zone_placement(config),
                     "terminationGracePeriodSeconds": 180,

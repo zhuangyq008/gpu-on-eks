@@ -1,6 +1,6 @@
 import pytest
 
-from qwenctl.advanced import DEFAULTS, ConfigError, deep_merge, load_advanced, validate
+from inferctl.advanced import DEFAULTS, ConfigError, deep_merge, load_advanced, validate
 
 
 def test_no_file_returns_copy_of_defaults():

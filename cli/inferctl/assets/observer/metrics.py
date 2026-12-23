@@ -127,7 +127,7 @@ def collect_cluster(state, waiting, now, parse_time):
     """state：deployments / pods / scalers / nodes（Kubernetes 对象列表）。"""
     metrics, desired_total, ready_total = [], 0, 0
     for item in state["deployments"]:
-        profile = {"Profile": item["metadata"]["labels"]["qwenctl/gpu-profile"]}
+        profile = {"Profile": item["metadata"]["labels"]["inferctl/gpu-profile"]}
         desired = item["spec"].get("replicas", 0)
         ready = item.get("status", {}).get("readyReplicas", 0)
         desired_total, ready_total = desired_total + desired, ready_total + ready
@@ -137,7 +137,7 @@ def collect_cluster(state, waiting, now, parse_time):
         d["spec"].get("replicas", 0) >= limits.get(d["metadata"]["name"], float("inf"))
         for d in state["deployments"]
     )
-    roles = [(n["metadata"].get("labels", {}).get("qwenctl/node-role"), n) for n in state["nodes"]]
+    roles = [(n["metadata"].get("labels", {}).get("inferctl/node-role"), n) for n in state["nodes"]]
     gpu = [n for role, n in roles if role == "gpu"]
     # 节点监控组件把 XID 等 GPU 错误写成 AcceleratedHardwareReady=False
     unhealthy = [

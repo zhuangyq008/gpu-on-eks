@@ -3,9 +3,9 @@ import re
 
 import pytest
 
-from qwenctl import compile_cache
-from qwenctl.model_source import with_model
-from qwenctl.serving import (
+from inferctl import compile_cache
+from inferctl.model_source import with_model
+from inferctl.serving import (
     base_manifests,
     image_ref,
     model_prefix,
@@ -14,7 +14,7 @@ from qwenctl.serving import (
     vllm_args,
     vllm_deployments,
 )
-from qwenctl.versions import load_versions
+from inferctl.versions import load_versions
 
 from .sample_config import generate
 
@@ -55,7 +55,7 @@ def test_vllm_args_follow_profile_and_advanced_config(config):
 
 
 def test_profile_caps_never_raise_customer_settings(config):
-    from qwenctl.serving import effective_limits
+    from inferctl.serving import effective_limits
 
     serving = {**config["advanced"]["serving"], "max_model_len": 4096}
     low = {**config, "advanced": {**config["advanced"], "serving": serving}}
@@ -74,7 +74,7 @@ def test_deployment_pod_spec(config):
     (g7e, g6) = vllm_deployments(config, VERSIONS, BUCKET)
     spec = g6["spec"]["template"]["spec"]
     container = spec["containers"][0]
-    assert spec["nodeSelector"] == {"qwenctl/gpu-profile": "g6-tp2"}
+    assert spec["nodeSelector"] == {"inferctl/gpu-profile": "g6-tp2"}
     assert spec["serviceAccountName"] == "vllm"
     assert {"key": "nvidia.com/gpu", "operator": "Exists", "effect": "NoSchedule"} in spec["tolerations"]
     assert container["resources"]["requests"] == {"cpu": "20", "memory": "88Gi", "nvidia.com/gpu": 2}
@@ -107,7 +107,7 @@ def test_sync_job_runs_on_general_cpu_nodes_with_pinned_image(config):
     assert re.fullmatch(r"model-sync-script-[0-9a-f]{6}", configmap["metadata"]["name"])
     pod = job["spec"]["template"]["spec"]
     assert pod["serviceAccountName"] == "model-sync"
-    assert pod["nodeSelector"] == {"qwenctl/node-role": "general", "kubernetes.io/arch": "amd64"}
+    assert pod["nodeSelector"] == {"inferctl/node-role": "general", "kubernetes.io/arch": "amd64"}
     assert "tolerations" not in pod
     container = pod["containers"][0]
     assert container["image"] == image_ref(VERSIONS)
@@ -139,7 +139,7 @@ def test_namespace_enforces_pod_security_baseline(config):
 
 
 def test_job_name_changes_whenever_the_pod_template_changes(config, monkeypatch, tmp_path):
-    from qwenctl import serving
+    from inferctl import serving
 
     def name(cfg=config):
         return next(m for m in sync_job(cfg, VERSIONS, BUCKET) if m["kind"] == "Job")["metadata"]["name"]

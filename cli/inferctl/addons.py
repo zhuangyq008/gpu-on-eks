@@ -17,13 +17,13 @@ PROMETHEUS_NAMESPACE = "monitoring"
 PROMETHEUS_RELEASE = "kps"
 PROMETHEUS_URL = f"http://{PROMETHEUS_RELEASE}-prometheus.{PROMETHEUS_NAMESPACE}.svc:9090"
 KEDA_NAMESPACE = "keda"
-OBSERVABILITY_NAMESPACE = "qwenctl-observability"
+OBSERVABILITY_NAMESPACE = "inferctl-observability"
 
 
 def _on_system_nodes() -> Dict[str, Any]:
     """每次返回新对象：同一个 dict 嵌进多处 values，下游原地修改会互相影响。"""
     return {
-        "nodeSelector": {"qwenctl/node-role": "system"},
+        "nodeSelector": {"inferctl/node-role": "system"},
         "tolerations": [{"key": "CriticalAddonsOnly", "operator": "Exists"}],
     }
 
@@ -199,8 +199,8 @@ def load_balancer_controller_values(
 
 
 # ---- 准入策略（ValidatingAdmissionPolicy：在 API server 内部求值，不依赖任何 webhook 或控制器在线） ----
-LB_CLASS_POLICY = "qwenctl-lb-service-class"
-PUBLIC_ALB_WAF_POLICY = "qwenctl-public-alb-waf"
+LB_CLASS_POLICY = "inferctl-lb-service-class"
+PUBLIC_ALB_WAF_POLICY = "inferctl-public-alb-waf"
 WAF_ANNOTATION = "alb.ingress.kubernetes.io/wafv2-acl-arn"
 SCHEME_ANNOTATION = "alb.ingress.kubernetes.io/scheme"
 

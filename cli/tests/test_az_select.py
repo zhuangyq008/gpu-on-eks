@@ -1,7 +1,7 @@
 import pytest
 
-from qwenctl.az_select import AzSelectionError, Zone, select_azs
-from qwenctl.catalog import PROFILES
+from inferctl.az_select import AzSelectionError, Zone, select_azs
+from inferctl.catalog import PROFILES
 
 from .conftest import MY_OFFERINGS, MY_ZONES
 

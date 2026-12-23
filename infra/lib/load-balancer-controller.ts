@@ -3,7 +3,7 @@
  * - Pod Identity 角色：策略以上游 iam_policy.json 为基础按本集群收紧（lbc-policy.ts）
  * - WAF WebACL：客户在 Ingress 上加注解 alb.ingress.kubernetes.io/wafv2-acl-arn 挂载，这里不做关联
  *
- * 控制器本身由 qwenctl 用 Helm 安装（cli/qwenctl/addons.py），ServiceAccount 名字要和这里一致。
+ * 控制器本身由 inferctl 用 Helm 安装（cli/inferctl/addons.py），ServiceAccount 名字要和这里一致。
  */
 import * as cdk from 'aws-cdk-lib';
 import * as eks from 'aws-cdk-lib/aws-eks';

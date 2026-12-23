@@ -1,6 +1,6 @@
 import pytest
 
-from qwenctl.catalog import (
+from inferctl.catalog import (
     PROFILES,
     gpu_instance_types,
     is_gpu_family,

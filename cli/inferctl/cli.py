@@ -1,4 +1,4 @@
-"""命令行入口：qwenctl preflight / deploy。"""
+"""命令行入口：inferctl preflight / deploy。"""
 
 from __future__ import annotations
 
@@ -96,8 +96,8 @@ def _default_install(request: InstallRequest) -> None:  # pragma: no cover — �
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="qwenctl", description="Qwen-VL on EKS 部署工具")
-    parser.add_argument("--version", action="version", version=f"qwenctl {__version__}")
+    parser = argparse.ArgumentParser(prog="inferctl", description="Qwen-VL on EKS 部署工具")
+    parser.add_argument("--version", action="version", version=f"inferctl {__version__}")
     parser.add_argument("--debug", action="store_true", help="出错时打印完整的调用栈")
     sub = parser.add_subparsers(dest="command")
     for name, help_text in (
@@ -121,7 +121,7 @@ def _parser() -> argparse.ArgumentParser:
                 help="用上次保存的配置重新执行全部阶段（升级交付包后使用，不提问）",
             )
             cmd.add_argument(
-                "--output", default=None, help="配置保存路径（默认 ~/.qwenctl/<name>/config.json）"
+                "--output", default=None, help="配置保存路径（默认 ~/.inferctl/<name>/config.json）"
             )
     return parser
 
@@ -177,7 +177,7 @@ def main(
         con.line()
         con.status(
             "info",
-            "已中断。已经提交给 CloudFormation 的变更会继续执行；之后运行 ./qwenctl deploy --resume 继续",
+            "已中断。已经提交给 CloudFormation 的变更会继续执行；之后运行 ./inferctl deploy --resume 继续",
         )
         return EXIT_ABORTED
     except Exception as exc:  # noqa: BLE001 — 兜底：客户不应该看到 Python 调用栈
@@ -192,7 +192,7 @@ def _install_failed(con: Console, exc: Exception, name: str) -> int:
     phase = getattr(exc, "phase", "准备工具")
     con.line()
     con.status("fail", f"部署在「{phase}」阶段失败：{exc}")
-    con.line(f"      处理好之后运行 ./qwenctl deploy --name {name} --resume，会从这个阶段继续")
+    con.line(f"      处理好之后运行 ./inferctl deploy --name {name} --resume，会从这个阶段继续")
     return EXIT_INSTALL_FAILED
 
 
@@ -212,8 +212,8 @@ def _deploy(
             else "本机已经保存了它的配置"
         )
         raise ConfigError(
-            f"名为 {report.name} 的部署已经存在（{where}）。用保存的配置部署或继续请运行 ./qwenctl deploy --resume，"
-            f"重新执行所有阶段用 --update；要改参数，改 ~/.qwenctl/{report.name}/config.json 后再 --update。"
+            f"名为 {report.name} 的部署已经存在（{where}）。用保存的配置部署或继续请运行 ./inferctl deploy --resume，"
+            f"重新执行所有阶段用 --update；要改参数，改 ~/.inferctl/{report.name}/config.json 后再 --update。"
             "重新提问会覆盖保存的配置，所以这里不再继续（只想看看新的配置，可以加 --plan --output <另一个路径>；"
             "确实要从头来，先删掉保存的配置）"
         )
@@ -284,7 +284,7 @@ def _resume(con: Console, gw: AwsGateway, args: argparse.Namespace, install: Ins
         with open(path, encoding="utf-8") as handle:
             config: Dict[str, Any] = json.load(handle)
     except (OSError, ValueError) as exc:
-        raise ConfigError(f"找不到可以继续的部署配置 {path}，请先运行 ./qwenctl deploy") from exc
+        raise ConfigError(f"找不到可以继续的部署配置 {path}，请先运行 ./inferctl deploy") from exc
     _validate_saved_config(config, gw)
     migrated = migrate_config(config)
     validate(migrated["advanced"])  # 手改过的高级配置也要重新校验
@@ -343,10 +343,10 @@ def _validate_saved_names(config: Mapping[str, Any]) -> None:
         or not all(_PREFIX.fullmatch(p) for p in prefixes)
         or overlapping
     ):
-        raise ConfigError("保存的部署配置里 serving 的命名格式不对，请重新运行 ./qwenctl deploy")
+        raise ConfigError("保存的部署配置里 serving 的命名格式不对，请重新运行 ./inferctl deploy")
     profiles = (config.get("gpu") or {}).get("profiles") or []
     if not all(isinstance(p, Mapping) and is_k8s_name(p.get("name")) for p in profiles):
-        raise ConfigError("保存的部署配置里 GPU profile 的名字格式不对，请重新运行 ./qwenctl deploy")
+        raise ConfigError("保存的部署配置里 GPU profile 的名字格式不对，请重新运行 ./inferctl deploy")
 
 
 def _int_in(value: Any, low: int, high: int) -> bool:
@@ -365,7 +365,7 @@ def _validate_saved_gpu_numbers(gpu: Mapping[str, Any]) -> None:
         and all("cSla" not in p or _int_in(p["cSla"], *C_SLA_RANGE) for p in profiles)
     )
     if not ok:
-        raise ConfigError("保存的部署配置里 GPU 副本数或 profile 参数不对，请重新运行 ./qwenctl deploy")
+        raise ConfigError("保存的部署配置里 GPU 副本数或 profile 参数不对，请重新运行 ./inferctl deploy")
 
 
 def _validate_saved_addons(addons: Any) -> None:
@@ -401,7 +401,7 @@ def _validate_saved_config(config: Mapping[str, Any], gw: AwsGateway) -> None:
         raise ConfigError(f"保存的部署配置缺少字段：{exc}") from exc
     validate_name(name)
     if not _ACCOUNT.fullmatch(account) or not _REGION.fullmatch(region):
-        raise ConfigError("保存的部署配置里账号或 region 格式不对，请重新运行 ./qwenctl deploy")
+        raise ConfigError("保存的部署配置里账号或 region 格式不对，请重新运行 ./inferctl deploy")
     _validate_saved_names(config)
     _validate_saved_gpu_numbers(config.get("gpu") or {})
     _validate_saved_addons(config.get("addons"))
