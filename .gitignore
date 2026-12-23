@@ -16,3 +16,6 @@ coverage/
 
 # inferctl 本地生成的部署配置（含账号信息）
 .inferctl/
+
+# 压测结果
+benchmark-*.log

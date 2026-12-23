@@ -62,7 +62,7 @@ inferctl              CloudShell 里的启动脚本
 cli/inferctl/         交互式部署工具（Python 3.9+，只依赖 boto3）
 cli/tests/           单元测试（pytest，用假的 AWS 访问层，不访问网络）
 infra/               CDK TypeScript 工程，输入是 inferctl 生成的部署配置 JSON
-e2e/                 验收脚本（在 vLLM 容器里运行的推理测试）
+e2e/                 验收脚本（infer_test.py）和压测（run_benchmark.sh）
 docs/                架构、使用手册、测试报告、设计文档
 versions.json        所有锁定版本（工具、chart、镜像 digest、默认模型 revision）
 ```

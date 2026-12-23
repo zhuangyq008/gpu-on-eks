@@ -424,6 +424,19 @@ curl -s localhost:8000/v1/chat/completions -H 'Content-Type: application/json' -
 
   脚本会在这个副本上并发 8 路请求，有真实流量时会和业务争用 GPU，请在低峰期运行。
 
+**压测（得出 `C_sla` 和每千张图的成本）**：在集群里起一个临时 Job，逐级加大并发，直到端到端 P95 超过目标。CloudShell 里直接运行：
+
+```bash
+export KUBECONFIG=~/.inferctl/qwen-vl/kubeconfig
+./e2e/run_benchmark.sh g7e-1gpu --price 3.363              # GPU profile；--price 是每个副本每小时的价格
+./e2e/run_benchmark.sh g7e-1gpu --megapixels 2 --sla 5     # 200 万像素的图，目标 P95 ≤ 5 秒
+```
+
+- 只压一个副本，期间会锁定这个机型的副本数，避免触发扩容；结束后自动恢复并清理。**会和真实流量争用 GPU，请在没有业务时运行。**
+- 每个请求带一张内容不同的合成图片，固定输出 200 token。这测的是容量，**不能说明识别准确率**；要接近真实业务，请按实际的图片大小和输出长度调整 `--megapixels` 和 `--output-tokens`。
+- 结果保存在 `benchmark-<profile>.log`。把得出的并发写回配置，扩缩容才准：`./inferctl deploy --name qwen-vl --update --set scaling.c_sla.g7e-1gpu=<结果>`。
+- 窗口意外关闭时，Job 最多再跑 1 小时。重新打开后，再次压测会提示仍在暂停，确认没有别的压测在跑之后，运行 `kubectl -n qwen-vl annotate scaledobject vllm-g7e-1gpu autoscaling.keda.sh/paused-replicas-`。
+
 ### 5.3 部署客户自己的业务
 
 ```bash
