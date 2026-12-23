@@ -166,6 +166,9 @@ const advancedSchema = z.looseObject({
     interface_endpoints: z.enum(["auto", "on", "off"]),
   }),
   observability: z.looseObject({
+    // 旧版本保存的配置没有这几项：默认关闭，升级不会悄悄新增资源和费用
+    enabled: z.boolean().default(false),
+    e2e_p95_seconds: z.number().positive().default(10),
     amp: z.enum(["auto", "on", "off"]),
     log_retention_days: z.object({
       app: retentionDays,
@@ -227,7 +230,7 @@ export const configSchema = z
     features: z.object({
       asyncChannel: z.boolean(),
       bedrockOverflow: z.boolean(),
-      alertEmail: z.string().nullable(),
+      alertEmail: z.email().nullable(),
     }),
     observability: z.object({ mode: z.enum(["cloudwatch", "grafana"]) }),
     serving: servingSchema,

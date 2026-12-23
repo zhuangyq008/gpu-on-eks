@@ -4,6 +4,7 @@ import re
 import pytest
 
 from qwenctl import compile_cache
+from qwenctl.model_source import with_model
 from qwenctl.serving import (
     base_manifests,
     image_ref,
@@ -18,7 +19,7 @@ from qwenctl.versions import load_versions
 from .sample_config import generate
 
 BUCKET = "qwen-vl-serving-modelbucket-abc"
-VERSIONS = load_versions()
+VERSIONS = with_model(load_versions(), {})
 
 
 @pytest.fixture(scope="module")
@@ -78,7 +79,7 @@ def test_deployment_pod_spec(config):
     assert {"key": "nvidia.com/gpu", "operator": "Exists", "effect": "NoSchedule"} in spec["tolerations"]
     assert container["resources"]["requests"] == {"cpu": "20", "memory": "88Gi", "nvidia.com/gpu": 2}
     assert g7e["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"]["nvidia.com/gpu"] == 1
-    env = {e["name"]: e["value"] for e in container["env"]}
+    env = {e["name"]: e.get("value") for e in container["env"]}
     assert env["HF_HUB_OFFLINE"] == "1" and env["AWS_REGION"] == "ap-southeast-5"
     assert container["startupProbe"]["failureThreshold"] * container["startupProbe"]["periodSeconds"] == 1800
     assert g6["spec"]["strategy"]["rollingUpdate"] == {"maxSurge": 0, "maxUnavailable": 1}
@@ -110,7 +111,7 @@ def test_sync_job_runs_on_general_cpu_nodes_with_pinned_image(config):
     assert "tolerations" not in pod
     container = pod["containers"][0]
     assert container["image"] == image_ref(VERSIONS)
-    env = {e["name"]: e["value"] for e in container["env"]}
+    env = {e["name"]: e.get("value") for e in container["env"]}
     assert env["MODEL_REVISION"] == VERSIONS["model"]["revision"]
     assert env["S3_PREFIX"].endswith("/") and env["S3_BUCKET"] == BUCKET
 
@@ -127,7 +128,7 @@ def test_containers_drop_capabilities_and_sync_runs_as_non_root(config):
         assert container["securityContext"]["allowPrivilegeEscalation"] is False
     pod = job["spec"]["template"]["spec"]
     assert pod["securityContext"]["runAsNonRoot"] is True and pod["securityContext"]["runAsUser"] == 1000
-    env = {e["name"]: e["value"] for e in pod["containers"][0]["env"]}
+    env = {e["name"]: e.get("value") for e in pod["containers"][0]["env"]}
     assert env["HF_HOME"].startswith("/tmp")
     assert job["spec"]["ttlSecondsAfterFinished"] == 86400
 
@@ -167,7 +168,7 @@ def test_vllm_restores_compile_cache_before_starting(config):
     assert init["command"][-3:] == [BUCKET, key, "/models/vllm-cache"]
     assert {"name": "cache", "mountPath": "/models"} in init["volumeMounts"]
     assert init["securityContext"] == vllm["securityContext"]
-    env = {e["name"]: e["value"] for e in vllm["env"]}
+    env = {e["name"]: e.get("value") for e in vllm["env"]}
     assert env["VLLM_CACHE_ROOT"] == "/models/vllm-cache"
     volumes = {v["name"]: v for v in template["spec"]["volumes"]}
     assert volumes["compile-cache-restore"]["configMap"]["name"] == compile_cache.configmap_name()
@@ -188,3 +189,41 @@ def test_compile_cache_key_changes_with_anything_that_affects_compiled_code(conf
     assert key(versions=other_image) != base
     serving = {**config["advanced"]["serving"], "max_num_seqs": 8}
     assert key(cfg={**config, "advanced": {**config["advanced"], "serving": serving}}) != base  # vLLM 参数
+
+
+def test_switching_model_changes_weights_prefix_and_cache_key(config):
+    """换模型（docs/04 §5.9）：权重前缀和编译缓存 key 都要变，服务名不变。"""
+    other = {**VERSIONS, "model": {"id": "acme/My-Model", "revision": "v20261224", "sizeGB": 20}}
+    assert model_prefix(config, other) == "models/my-model/v20261224/"
+    before = vllm_deployments(config, VERSIONS, BUCKET)[0]["spec"]["template"]
+    after = vllm_deployments(config, other, BUCKET)[0]["spec"]["template"]
+    assert before["metadata"]["annotations"] != after["metadata"]["annotations"]
+    args = after["spec"]["containers"][0]["args"]
+    assert args[0] == f"s3://{BUCKET}/models/my-model/v20261224/"
+    assert "--served-model-name=qwen-vl" in args
+
+
+def test_text_only_model_and_extra_args(config):
+    serving = {**config["advanced"]["serving"], "max_images_per_request": 0, "extra_args": ["--enable-x=1"]}
+    text_only = {**config, "advanced": {**config["advanced"], "serving": serving}}
+    args = vllm_args(text_only, VERSIONS, BUCKET, _profile(config, "g7e-1gpu"))
+    assert not any(a.startswith("--limit-mm-per-prompt") for a in args)
+    assert args[-1] == "--enable-x=1"
+
+
+def test_hf_token_comes_only_from_an_optional_secret(config):
+    env = sync_job(config, VERSIONS, BUCKET)[1]["spec"]["template"]["spec"]["containers"][0]["env"]
+    token = next(e for e in env if e["name"] == "HF_TOKEN")
+    assert token["valueFrom"]["secretKeyRef"] == {
+        "name": "model-source-token",
+        "key": "token",
+        "optional": True,
+    }
+    mirror = {"advanced": {"model": {"source": "huggingface", "endpoint": "https://hf.corp.example"}}}
+    mirrored = sync_job(config, with_model(load_versions(), mirror), BUCKET)[1]
+    env = mirrored["spec"]["template"]["spec"]["containers"][0]["env"]
+    assert "HF_TOKEN" not in [e["name"] for e in env]  # token 不发给镜像站
+    chosen = {"advanced": {"model": {"source": "modelscope"}}}
+    other = sync_job(config, with_model(load_versions(), chosen), BUCKET)[1]
+    names = [e["name"] for e in other["spec"]["template"]["spec"]["containers"][0]["env"]]
+    assert "HF_TOKEN" not in names and "MODEL_ENDPOINT" in names

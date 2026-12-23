@@ -29,7 +29,7 @@ class Zone:
 
 @dataclass(frozen=True)
 class ProfilePlacement:
-    """某个 GPU profile 在选中的 AZ 里，有货的是哪几个。"""
+    """某个 GPU profile 在选中的 AZ 里，提供它的是哪几个。"""
 
     profile: GpuProfile
     zone_ids: Tuple[str, ...]
@@ -50,7 +50,7 @@ class AzSelection:
         return tuple(z.zone_id for z in self.zones)
 
 
-Offerings = Mapping[str, AbstractSet[str]]  # zone_id -> 有货的机型
+Offerings = Mapping[str, AbstractSet[str]]  # zone_id -> 提供的机型
 
 
 def _available(zone_id: str, offerings: Offerings, profiles: Sequence[GpuProfile]) -> Tuple[GpuProfile, ...]:
@@ -111,7 +111,7 @@ def _warnings(chosen: Sequence[Zone], placements: Sequence[ProfilePlacement]) ->
     if len(primary.zone_ids) < len(gpu_zone_ids) and len(placements) > 1:
         only = ", ".join(labels[z] for z in primary.zone_ids)
         fallback = placements[1].profile.instance_type
-        warnings.append(f"{primary.profile.instance_type} 只在 {only} 有货；另一个 AZ 由 {fallback} 兜底")
+        warnings.append(f"{primary.profile.instance_type} 只在 {only} 提供；另一个 AZ 由 {fallback} 兜底")
     for placement in placements:
         if placement.profile.experimental:
             warnings.append(f"{placement.profile.instance_type}（{placement.profile.note}）需要 PoC 验证")

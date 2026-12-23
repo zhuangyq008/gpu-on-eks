@@ -17,6 +17,7 @@ PROMETHEUS_NAMESPACE = "monitoring"
 PROMETHEUS_RELEASE = "kps"
 PROMETHEUS_URL = f"http://{PROMETHEUS_RELEASE}-prometheus.{PROMETHEUS_NAMESPACE}.svc:9090"
 KEDA_NAMESPACE = "keda"
+OBSERVABILITY_NAMESPACE = "qwenctl-observability"
 
 
 def _on_system_nodes() -> Dict[str, Any]:
@@ -85,7 +86,7 @@ def prometheus_values(serving_namespace: str) -> Dict[str, Any]:
                 # 不要求 release 标签（vLLM 的 PodMonitor 不是这个 chart 建的），但只看可信命名空间
                 "serviceMonitorSelectorNilUsesHelmValues": False,
                 "podMonitorSelectorNilUsesHelmValues": False,
-                "podMonitorNamespaceSelector": _only(serving_namespace),
+                "podMonitorNamespaceSelector": _only(serving_namespace, PROMETHEUS_NAMESPACE),
                 "serviceMonitorNamespaceSelector": _only(PROMETHEUS_NAMESPACE),
                 "ruleNamespaceSelector": _only(PROMETHEUS_NAMESPACE),
                 "probeNamespaceSelector": _only(PROMETHEUS_NAMESPACE),
@@ -152,6 +153,7 @@ SYSTEM_NAMESPACES = (
     "kube-node-lease",
     PROMETHEUS_NAMESPACE,
     KEDA_NAMESPACE,
+    OBSERVABILITY_NAMESPACE,
     "external-dns",
 )
 

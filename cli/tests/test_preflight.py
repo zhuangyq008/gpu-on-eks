@@ -141,7 +141,7 @@ def test_odcr_in_selected_zones_is_reported(gw):
     report = _run(replace(gw, reservations=reservations))
     info = [c for c in report.checks if c.status == INFO and "ODCR" in c.title]
     assert "cr-1" in info[0].detail and "cr-2" not in info[0].detail
-    assert "open：可直接使用" in info[0].detail and "targeted：需要按 ID 指定" in info[0].detail
+    assert "open：能否自动套用未验证" in info[0].detail and "targeted：需要按 ID 指定" in info[0].detail
 
 
 def test_missing_prices_warn(gw):

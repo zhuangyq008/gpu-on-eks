@@ -1,7 +1,7 @@
 # 架构与使用手册（当前实现）
 
-> 版本：v1.0 | 日期：2026-11-04 | 对应代码：`main` 分支
-> 本文描述**已经实现并在 ap-southeast-5 验证过**的架构和用法。设计目标和取舍见 [01 方案设计](01-architecture-design.md)，测试数据见 [05 测试报告](05-test-report.md)。
+> 版本：v1.1 | 日期：2026-12-23 | 对应代码：`main` 分支
+> 本文描述**已经实现**的架构和用法，大部分在 ap-southeast-5 验证过，没有实测的地方会注明。设计目标和取舍见 [01 方案设计](01-architecture-design.md)，测试数据见 [05 测试报告](05-test-report.md)。
 > 文中命令默认部署名为 `qwen-vl`，region 用 CloudShell 当前的 region。执行前先设置：
 > ```bash
 > export KUBECONFIG=~/.qwenctl/qwen-vl/kubeconfig          # 部署完成时 qwenctl 会提示
@@ -15,8 +15,8 @@
 | 能力 | 状态 | 说明 |
 |---|---|---|
 | CloudShell 交互式部署（4 个问题），断线续跑，用保存的配置更新 | ✅ | `./qwenctl deploy`、`--resume`、`--update`（§5.1） |
-| 网络、EKS、Karpenter、通用 CPU 节点池、GPU 节点池 | ✅ | CloudFormation 3 个栈 + 客户端 helm / kubectl（§1） |
-| 模型权重同步到客户自己的 S3，逐文件校验哈希 | ✅ | 一次性，之后自动跳过 |
+| 网络、EKS、Karpenter、通用 CPU 节点池、GPU 节点池 | ✅ | CloudFormation 4 个栈（可观测性可选） + 客户端 helm / kubectl（§1） |
+| 模型权重放进客户自己的 S3；来源可选 Hugging Face / ModelScope / 自己的 S3 / 自己上传 | ✅ | 一次性，之后自动跳过（§5.9） |
 | vLLM 推理服务（每个 GPU 机型一个 Deployment） | ✅ | OpenAI 兼容 API，**目前只能在集群内访问，没有认证**（§5.2） |
 | 按负载自动扩缩容 + 主力机型没货时自动回退 | ✅ | KEDA + Karpenter（§4） |
 | 冷启动优化（NVMe、SOCI 并行拉取、S3 流式加载权重、S3 编译缓存） | ✅ | 新节点扩容约 3 分 40 秒（§3） |
@@ -24,9 +24,11 @@
 | 客户 Web 应用对外提供服务：ALB Ingress / NLB + WAF；可选 ExternalDNS | ✅ 部署时可选 | §5.8 |
 | HPA（metrics-server）、持久卷（EBS CSI + 加密的 gp3 默认 StorageClass） | ✅ | 始终安装，§5.8 |
 | 推理 API 网关（API Key、限流、校验）、NetworkPolicy | ⏳ 计划中 | **推理 API 对集群外开放前必须完成**；生产清单见 [06](06-production-checklist.md) |
-| 可观测性：CloudWatch 面板、告警、容器日志集中采集 | ⏳ 计划中 | 现在能用的手段见 §6 |
+| 可观测性：CloudWatch 面板、14 个告警、日志、K8s 事件、冷启动分段记录 | ✅ | §6。Grafana 和请求级 trace 还没有 |
+| 应用和 GPU 优先放在同一个 AZ（省跨 AZ 流量费） | ✅ 部署时可选 | §4.9。用 CPU 节点验证过，没有用 GPU 节点验证 |
+| 换成其他开源模型或自己的权重 | 🔧 改配置即可；换模型后的推理未实测 | §5.9 |
 | `status`、`test`、`scale`、`destroy` 等运维命令 | ⏳ 计划中 | 临时做法见 §5 |
-| 部署时提问的「访问方式」和「可选能力（异步通道 / Bedrock 溢出 / 告警邮箱）」 | ⏳ 已保存，基本不生效 | 网关和可观测性阶段接入。目前只有「异步通道」会影响是否创建 sqs 接口终端节点 |
+| 部署时提问的「访问方式」和「异步通道 / Bedrock 溢出」 | ⏳ 已保存，基本不生效 | 网关阶段接入。目前只有「异步通道」会影响是否创建 sqs 接口终端节点 |
 
 ---
 
@@ -38,12 +40,12 @@ flowchart LR
     Q[qwenctl]
   end
   subgraph AWS["客户 AWS 账号 / 一个 region / 2 个 AZ"]
-    CFN[CloudFormation<br/>network / eks / serving 栈]
+    CFN[CloudFormation<br/>network / eks / serving / observability 栈]
     S3[(S3 模型桶<br/>models/ 权重<br/>compile-cache/ 编译缓存)]
-    CWL[CloudWatch Logs<br/>EKS 控制面日志、VPC Flow Logs]
+    CWL[CloudWatch<br/>面板、告警 → SNS、日志、指标]
     subgraph VPC["VPC（私有子网 + NAT + S3 网关终端节点 + 接口终端节点）"]
       subgraph EKS["EKS 1.36"]
-        SYS["系统节点组 2 × m7g.large<br/>Karpenter、KEDA、Prometheus、CoreDNS"]
+        SYS["系统节点组 2 × m7g.large<br/>Karpenter、KEDA、Prometheus、CoreDNS<br/>observer、Fluent Bit"]
         GEN["通用 CPU 节点池（Karpenter）<br/>客户的非 GPU 业务"]
         GPU["GPU 节点池（Karpenter，每个机型一个）<br/>vLLM Pod"]
         SVC["Service qwen-vl:8000（ClusterIP）"]
@@ -51,7 +53,7 @@ flowchart LR
     end
     EC2[EC2 GPU / CPU 实例]
   end
-  HF[Hugging Face]
+  HF[模型来源<br/>Hugging Face / ModelScope<br/>或客户自己的 S3、自己上传]
   DH[Docker Hub]
 
   Q -- cdk deploy --> CFN
@@ -63,7 +65,7 @@ flowchart LR
   DH -- vLLM 镜像（SOCI 并行拉取） --> GPU
   SYS -- Karpenter 创建 / 回收节点 --> EC2
   SVC --> GPU
-  EKS -.-> CWL
+  EKS -.->|日志、指标、事件| CWL
 ```
 
 ### 1.1 资源清单
@@ -73,31 +75,33 @@ flowchart LR
 | CloudFormation `qwen-vl-network` | VPC（新建时）、2 个 AZ 的公有 / 私有子网、NAT、S3 网关终端节点、ecr.api / ecr.dkr / sts / eks-auth / sqs 接口终端节点、VPC Flow Logs |
 | CloudFormation `qwen-vl-eks` | EKS 集群（控制面日志开启 api / audit / authenticator / scheduler；API 端点默认公网 + 私网，见 §7）、系统节点组（Bottlerocket、IMDSv2、EBS 加密）、5 个 add-on（vpc-cni、kube-proxy、coredns、eks-pod-identity-agent、eks-node-monitoring-agent）、Karpenter 的 IAM 角色和 Pod Identity、中断事件 SQS 队列 + EventBridge 规则、管理员 access entry |
 | CloudFormation `qwen-vl-serving` | S3 模型桶（禁止公开访问、强制 TLS、加密、版本控制，**删栈时保留**）；vLLM 和权重同步 Job 的 Pod Identity 角色 |
+| CloudFormation `qwen-vl-observability`（可选，新部署默认启用） | 4 个日志组、CloudWatch 面板、14 个告警、SNS 主题；Fluent Bit 和 observer 的 Pod Identity 角色 |
 | Helm（kube-system） | Karpenter 1.15.1 |
 | Helm（monitoring） | kube-prometheus-stack 92.17.1 精简版：Prometheus（保留 6 小时）、kube-state-metrics、operator |
 | Helm（keda） | KEDA 2.21.0 |
 | EKS 托管 add-on（集群插件） | metrics-server、aws-ebs-csi-driver（Pod Identity）；选了 ExternalDNS 时还有 external-dns（Pod Identity，权限只限所选的托管区域） |
 | Helm（kube-system，选了 Web 应用入口时） | AWS Load Balancer Controller 3.6.2（2 副本、PDB，跑在系统节点；IAM 在 EKS 栈里，以上游策略为基础按 region / 账号 / VPC 收紧）；WAF WebACL 在 EKS 栈里 |
 | K8s（集群级，插件） | 默认 StorageClass `gp3`（加密）；选了 Web 应用入口时有 IngressClass `alb` |
-| K8s（集群级） | EC2NodeClass `general`、`gpu`；NodePool `general`、`gpu-<profile>` |
+| K8s（集群级） | EC2NodeClass `general`、`gpu`；NodePool `general`、`gpu-<profile>`；启用同 AZ 模式时还有 `general-near-gpu` |
+| K8s（命名空间 `qwenctl-observability`，启用可观测性时） | Fluent Bit（DaemonSet）、observer（Deployment）、dcgm-exporter（只在 GPU 节点）；另外在 `monitoring` 里有 Karpenter 和 GPU 指标的 ServiceMonitor / PodMonitor |
 | K8s（命名空间 `qwen-vl`） | Deployment `vllm-<profile>`、Service `qwen-vl`、ScaledObject `vllm-<profile>`、PodMonitor `vllm`、权重同步 Job、编译缓存恢复脚本 ConfigMap |
 | 客户端 `~/.qwenctl/qwen-vl/` | 部署配置 `config.json`、进度 `state.json`、kubeconfig、Helm values（只有本人可读写）。**这是更新和续跑用的唯一一份配置，请备份**（§5.1） |
 
-所有版本都锁定在仓库根目录的 `versions.json`：工具和 chart 带 sha256，vLLM 镜像按 digest，模型按 revision。
+所有版本都锁定在仓库根目录的 `versions.json`：工具和 chart 带 sha256，vLLM 镜像按 digest，默认模型按 revision。用哪个模型在部署配置里选（§5.9）。
 
 ### 1.2 节点分层
 
 | 节点 | 管理方式 | 机型 | 污点 | 运行什么 |
 |---|---|---|---|---|
-| 系统节点 | EKS 托管节点组，固定 2 台（每个 AZ 1 台） | m7g.large（Graviton） | `CriticalAddonsOnly` | Karpenter、KEDA、Prometheus、CoreDNS、metrics-server、EBS CSI 控制器、AWS Load Balancer Controller、ExternalDNS 等插件 |
-| 通用 CPU 节点 | Karpenter NodePool `general` | c / m / r 系列第 6 代及以上，x86，按需实例，vCPU 合计上限 200 | 无 | **客户的非 GPU 业务**、权重同步 Job |
-| GPU 节点 | Karpenter NodePool `gpu-<profile>`，每个 GPU profile 一个 | 见 §4.2 | `nvidia.com/gpu` | 只有 vLLM |
+| 系统节点 | EKS 托管节点组，固定 2 台（每个 AZ 1 台） | m7g.large（Graviton） | `CriticalAddonsOnly` | Karpenter、KEDA、Prometheus、CoreDNS、metrics-server、EBS CSI 控制器、AWS Load Balancer Controller、ExternalDNS、observer、Fluent Bit 等插件 |
+| 通用 CPU 节点 | Karpenter NodePool `general`（启用同 AZ 模式时还有 `general-near-gpu`） | c / m / r 系列第 6 代及以上，x86，按需实例，vCPU 合计上限 200（同 AZ 模式下两个池各 200） | 无 | **客户的非 GPU 业务**、权重同步 Job |
+| GPU 节点 | Karpenter NodePool `gpu-<profile>`，每个 GPU profile 一个 | 见 §4.2 | `nvidia.com/gpu` | vLLM，以及每节点一个的采集组件（Fluent Bit、dcgm-exporter） |
 
 ### 1.3 推理服务
 
 - 每个 GPU profile 一个 Deployment（`vllm-g7e-1gpu`、`vllm-g6-tp2`），所有 profile 共用一个 Service `qwen-vl.qwen-vl.svc:8000`，所以回退副本扩出来后会直接分担流量。
 - **共用 Service 的代价**：一个请求会随机落到任意一个 profile 的副本上，所以**客户端要按所有 profile 中最小的上限来发请求**。按下表，当前是 8K 上下文、每请求 2 张图。超出回退机型上限的请求，落到回退副本上会返回 400。
-- vLLM 从 S3 流式加载权重（`--load-format=runai_streamer`），启动过程不访问 Hugging Face（`HF_HUB_OFFLINE=1`）。
+- vLLM 从 S3 流式加载权重（`--load-format=runai_streamer`），启动过程不访问 Hugging Face 等模型站点（`HF_HUB_OFFLINE=1`）。
 - 每个 profile 有自己的参数上限：
 
   | profile | 上下文 | 最大并发序列 | 每请求图片数 |
@@ -256,7 +260,7 @@ flowchart LR
 
 ### 4.6 配额和副本数上限
 
-- 部署时会按当前 G/VT 配额计算副本数上限，客户选的 maxReplicas 不会超过它。**但这个上限是按主力机型算的**：主力 g7e.2xlarge 每副本 8 vCPU，回退 g6-tp2 每副本 24 vCPU（g6.12xlarge 48 vCPU，跑 2 个副本）。回退打满 maxReplicas 时，需要的 G/VT 配额是主力的 3 倍。按「maxReplicas × 24 vCPU」准备配额，回退时才不会被配额卡住。
+- 部署时会按当前 G/VT 配额计算副本数上限，客户选的 maxReplicas 不会超过它。**但这个上限是按主力机型算的**：主力 g7e.2xlarge 每副本 8 vCPU，回退 g6-tp2 每副本 24 vCPU（g6.12xlarge 48 vCPU，跑 2 个副本）。环境检查和提问时会提示回退机型在现有配额下能跑几个副本。回退打满 maxReplicas 时，需要的 G/VT 配额是主力的 3 倍。按「maxReplicas × 24 vCPU」准备配额，回退时才不会被配额卡住。
 - **配额和其他业务共享**：账号里其他 G/VT 实例占用的配额，在扩容时同样会让 Karpenter 拿不到实例。Karpenter 会报 `InsufficientCapacity` 或配额错误，排查方法见 §6.3。
 
 ### 4.7 通用 CPU 节点池（客户的非 GPU 业务）
@@ -276,13 +280,44 @@ flowchart LR
 | 参数 | 位置 | 默认 | 作用 |
 |---|---|---|---|
 | 副本范围 | `gpu.minReplicas` / `gpu.maxReplicas` | 部署时回答 | 主力的常驻副本数和上限；回退的上限也是 maxReplicas；NodePool 的 GPU 上限随之变化 |
+| AZ 放置 | `advanced.network.az_affinity` | `spread` | 见 §4.9 |
 | 目标利用率 | `advanced.scaling.target_utilization` | 0.65 | 越小越早扩容：buffer 越大，冷启动越不容易打破 SLA，成本越高 |
 | 单副本 SLA 并发 | `advanced.scaling.c_sla.<profile>` | 占位值 | **压测后必填**，例如 `{"g7e-1gpu": 40}`。目前只有主力 profile 的值会用来算阈值（§4.4） |
 | 排队阈值 | `advanced.scaling.waiting_threshold` | 4 | 每副本平均排队数：目标副本数 = ⌈1 分钟内最大排队数 ÷ 阈值⌉ |
 | 保温时长 | `advanced.scaling.warm_node_minutes` | 10 | 空闲 GPU 节点保留多久 |
+| 模型和权重来源 | `advanced.model` | Hugging Face 上的默认模型 | 见 §5.9。改了会滚动重启 vLLM |
 | 推理参数 | `advanced.serving.max_model_len` / `max_num_seqs` / `max_images_per_request` / `gpu_memory_utilization` | 32768 / 128 / 4 / 0.92 | 前三项和 profile 的上限取较小者。改了会滚动重启 vLLM（§1.3 的中断说明），编译缓存的 key 也会变 |
 
-> 高级配置里其他的项，**当前版本还没有接入，填了也不生效**：`kv_cache_threshold`、`schedule`、`max_image_pixels`、`capacity.extra_fallback_types`、`observability.amp`、`image.*`。另外，`observability.log_retention_days` 里只有 `access` 生效（EKS 控制面日志和 VPC Flow Logs 的保留期）。见 [03 §3.3](03-deployment-parameters.md#33-高级配置configyaml全部可选不写就用默认值)。
+> 高级配置里其他的项，**当前版本还没有接入，填了也不生效**：`kv_cache_threshold`、`schedule`、`max_image_pixels`、`capacity.extra_fallback_types`、`observability.amp`、`image.*`。见 [03 §3.3](03-deployment-parameters.md#33-高级配置configyaml全部可选不写就用默认值)。
+
+### 4.9 AZ 放置：分散，还是应用和 GPU 放在一起
+
+**AZ 是怎么来的**：部署时自动选 2 个 AZ，优先选 GPU 机型最齐的（[03 §4](03-deployment-parameters.md#4-az-选择固定-2-个)）。EKS 控制面、系统节点和通用节点用两个 AZ，GPU 节点用有对应机型的 AZ。在马来西亚，g7e 只在 apse5-az2，g6.12xlarge 两个 AZ 都有。
+
+**两种模式**（部署时会问，也可以改 `advanced.network.az_affinity`）
+
+| 模式 | 应用和 GPU 放在哪 | 适合 |
+|---|---|---|
+| `spread`（默认） | 尽量分散在两个 AZ | 可用性优先 |
+| `prefer-gpu-az` | 优先都放在主力 GPU 所在的 AZ，没有容量时用另一个 AZ | 应用和模型之间流量大，想省跨 AZ 流量费 |
+
+`prefer-gpu-az` 做了两件事：
+- **客户应用**：多一个只在首选 AZ 的通用节点池 `general-near-gpu`，权重更高，新节点先从这里开。应用不用改 YAML。
+- **vLLM**：优先调度到首选 AZ，不再按 AZ 打散。回退机型也优先放在这个 AZ。
+
+**要知道的**
+- **是「优先」，不保证 100% 同 AZ**。没有提供「只用一个 AZ」的选项：GPU 经常没货，锁死一个 AZ 会让扩容和回退失效。
+- **已经在运行的应用不会被搬走**，只影响新开的节点。`general` 里有空位的旧节点仍然可能接新 Pod。要搬过去，在低峰期 `kubectl rollout restart` 应用，再让 Karpenter 回收空节点。某个应用一定要在首选 AZ，就给它加上 `nodeSelector: {topology.k8s.aws/zone-id: apse5-az2}`。
+- **这个 AZ 出故障时影响更大**：大部分应用和 GPU 副本会一起中断，要等在另一个 AZ 重建。重要的应用请自己加 `topologySpreadConstraints` 分散。
+- **应用节点的 vCPU 合计上限变成 2 倍**：两个池各自都有完整的 `general_nodes.cpu_limit`（默认 200），这样首选 AZ 出故障时，另一个 AZ 才接得住全部应用。要控制成本上限，把 `cpu_limit` 相应调小。
+- 在已有部署上打开时，vLLM 会滚动重启一次（§1.3）。改回 `spread` 时，`general-near-gpu` 上的 Pod 会被驱逐，重新调度。
+- **没有用 Service 的同 AZ 路由**（`trafficDistribution: PreferSameZone`）：扩容出来的 GPU 副本如果落在另一个 AZ，同 AZ 路由会让它收不到请求，GPU 白白闲着。
+
+**能省多少**：跨 AZ 流量是 $0.01/GB，出入各计一次，合计 $0.02/GB。例如每月 100 万张图、每张 2 MB，约 2 TB，全部跨 AZ 也只有约 $40/月，远小于 GPU 费用。流量大的通常是应用和数据库、Kafka 之间，**它们也要放在同一个 AZ 才真正省钱**。
+
+其他会产生跨 AZ 流量的地方：
+- 默认只有 1 个 NAT，另一个 AZ 访问公网会跨 AZ。设 `network.nat_gateways: 2` 可以避免，每月多约 $37；已有 VPC 上修改前请先评估出口 IP 的变化。
+- 访问 S3 走网关终端节点，没有跨 AZ 费用。
 
 ---
 
@@ -296,7 +331,7 @@ flowchart LR
 cd gpu-on-eks/infra && npm ci && npm run build && cd ..
 git archive --format=tar --prefix=gpu-on-eks/ HEAD > ../gpu-on-eks.tar         # 只打包 git 里的文件
 tar rf ../gpu-on-eks.tar --transform 's,^,gpu-on-eks/,' infra/dist              # 再加上编译好的 CDK
-gzip ../gpu-on-eks.tar                                                          # 得到 gpu-on-eks.tar.gz（约 240 KB）
+gzip ../gpu-on-eks.tar                                                          # 得到 gpu-on-eks.tar.gz（约 320 KB）
 ```
 
 不要直接 `tar` 整个工作目录：`infra/cdk.out/`、`cdk.context.json` 里有执行 synth 的账号信息，还会带上测试覆盖率和缓存文件。
@@ -421,7 +456,8 @@ aws ec2 describe-instances --region $REGION \
   --query 'Reservations[].Instances[].InstanceId' --output text
 
 # 5. 按顺序删栈，任何一步失败就停下；最后复查
-for s in $NAME-serving $NAME-eks $NAME-network; do
+# observability 栈没有启用时，删除一个不存在的栈会直接成功
+for s in $NAME-observability $NAME-serving $NAME-eks $NAME-network; do
   aws cloudformation delete-stack --region $REGION --stack-name $s &&
   aws cloudformation wait stack-delete-complete --region $REGION --stack-name $s ||
   { echo "删除 $s 没有成功，先处理再继续"; break; }
@@ -432,6 +468,7 @@ aws cloudformation describe-stacks --region $REGION \
 
 删栈之后，还有几样东西会保留，要手动处理：
 - **模型桶**（37.5 GB 权重，误删要重新下载）。确认不再需要后，到 S3 控制台清空桶（包括所有对象版本）再删除。
+- **可观测性的日志**会随 `<name>-observability` 栈一起删除，需要留档的先导出。
 - **VPC Flow Logs 的日志组**（`<name>-network-VpcFlowLogs...`）：删栈时保留，确认不需要后到 CloudWatch Logs 删除。
 - `CDKToolkit` 栈是账号级的 CDK bootstrap，其他 CDK 项目可能也在用，不要随手删除。
 - 最后删除本地的 `~/.qwenctl/qwen-vl/`。
@@ -439,6 +476,8 @@ aws cloudformation describe-stacks --region $REGION \
 ### 5.7 升级交付包的注意事项
 
 新版本的交付包通过 `./qwenctl deploy --update` 升级：
+- **新功能不会自动打开**：可观测性（§6.1）在旧部署上默认关闭，把 `advanced.observability.enabled` 改成 `true` 再更新。同 AZ 放置（§4.9）和模型来源（§5.9）保持原来的行为。
+- **从 2026-12 之前的版本升级，vLLM 不会重启**（默认配置和线上对比过，没有差异）。
 - **GPU profile 的参数不会自动更新**：保存的配置里已有的 profile 参数（`cSla`、`servingLimits`、`podCpu` / `podMemory` 等）会原样保留，新版机型目录里的新值只用来补齐缺失的字段。要用新值，请对照新版的 `cli/qwenctl/catalog.py` 手动修改 `config.json`。
 - **Bottlerocket 版本变化会替换全部节点**：EC2NodeClass 变了，Karpenter 会把所有节点（包括 GPU 节点）换成新 AMI 的节点。GPU 副本要在新节点上冷启动，也可能遇到 ICE，请在低峰期升级。
 - **vLLM 镜像、模型或推理参数变化**：vLLM 会滚动重启（中断说明见 §1.3）；编译缓存的 key 会变，第一个副本会重新编译，这次 `--update` 结束时自动保存新缓存。
@@ -576,25 +615,181 @@ kubectl -n my-app get ingress web     # ADDRESS 一栏就是 ALB 的 DNS 名，�
 
   如果先删了 IAM 角色，控制器就没有权限清理负载均衡器，ALB / NLB 会遗留下来，并且继续计费。
 
+### 5.9 模型来源与换成其他模型
+
+权重从哪里来、用哪个模型，都在部署配置的 `advanced.model` 里选，**不用改代码，也不用改 `versions.json`**。不管选哪种来源，权重都先放进客户自己的 S3 模型桶，vLLM 只从这个桶读，所以推理、扩缩容、冷启动和 IAM 都不随来源变化。
+
+**四种来源**
+
+| `source` | 适合谁 | 权重怎么进模型桶 | 完整性检查 |
+|---|---|---|---|
+| `huggingface`（默认） | 能访问 Hugging Face 或公司内部镜像站 | 集群内 Job 下载 | 逐文件校验站点公布的哈希 |
+| `modelscope` | 访问不了 Hugging Face | 集群内 Job 分块并行下载 | 逐文件校验站点公布的 sha256 |
+| `s3` | 权重已经在自己的某个桶里（微调、内部审批过的） | S3 服务端复制，不经过本机 | 检查格式和分片是否齐全，不校验哈希 |
+| `upload` | 自己把权重直接传到模型桶，不想存两份 | 客户上传，qwenctl 给出命令 | 同上 |
+
+首次部署时会问「模型权重从哪里来」，直接回车就是 Hugging Face 上的默认模型。已有部署改 `~/.qwenctl/qwen-vl/config.json` 的 `advanced.model`（首次部署也可以写在 `config.yaml` 的 `model` 下，写了就不再提问），再运行 `./qwenctl deploy --update`。
+
+```json
+// 1. 默认模型，从 ModelScope 下载。默认用国际站；国内站加上 "endpoint": "https://modelscope.cn"
+"model": {"source": "modelscope"}
+
+// 2. Hugging Face 或 ModelScope 上的其他模型：id 和 revision 一起填，revision 是该站点上的 40 位 commit
+"model": {"source": "huggingface", "id": "Qwen/Qwen3.6-35B-A3B-FP8", "revision": "<commit>"}
+
+// 3. 公司内部的 Hugging Face 镜像站（默认模型不用填 id）
+"model": {"source": "huggingface", "endpoint": "https://hf.example.com"}
+
+// 4. 权重已经在自己的桶里
+"model": {"source": "s3", "s3_uri": "s3://my-bucket/models/my-model/", "revision": "v1"}
+
+// 5. 自己上传到模型桶
+"model": {"source": "upload", "id": "my-model", "revision": "v1"}
+```
+
+（JSON 不支持注释，复制时去掉 `//` 行。没写的字段留空即可。）
+
+- **查 commit**：
+  - Hugging Face：`curl -s https://huggingface.co/api/models/<组织>/<模型> | jq -r .sha`
+  - ModelScope：`curl -s https://modelscope.ai/api/v1/models/<组织>/<模型>/revisions | jq -r '.Data.RevisionMap.Branches[] | select(.Revision=="master").Sha'`
+  - 同一个模型在 Hugging Face、ModelScope 国际站、国内站上的 commit 都不一样，要在哪个站下载就查哪个站。不能写 `main` / `master`：S3 目录按版本区分，分支名会导致以后不再更新。
+- **私有或需要授权的 Hugging Face 模型**：先建一个 Secret，再部署。token 不会写进部署配置。首次部署时集群还没有，下载会失败，建好 Secret 后运行 `--resume`：
+
+  ```bash
+  read -rs HF_TOKEN     # 粘贴 token，不会显示，也不会进 shell 历史
+  kubectl -n qwen-vl create secret generic model-source-token --from-file=token=<(printf %s "$HF_TOKEN")
+  ```
+
+  token 只会发给 Hugging Face 官方站；配置了镜像站时不带 token，需要认证的内部镜像站请改用 `s3` 或 `upload`。下载完可以删掉这个 Secret。ModelScope 的私有模型不支持，请用 `s3` 或 `upload`。
+- **下载慢**：下载 Job 最多跑 3 小时。中断或失败后重跑，已经校验过的文件会跳过。
+
+**客户自己上传到 S3**
+
+权重目录要是完整的 Hugging Face 格式，直接放在这一级目录下：`config.json`、tokenizer、processor 相关文件和 `.safetensors` 权重。
+
+- **方式一：传到自己的桶（`s3`）**。先用自己习惯的方式传好，再把路径填进 `s3_uri`。
+  - 执行部署的人要有源桶的 `s3:ListBucket` 和 `s3:GetObject` 权限（KMS 加密的桶还要 `kms:Decrypt`）。跨账号、跨 region 的桶也可以，跨 region 有流量费。
+  - 不填 `id` 时用最后一级目录名；不填 `revision` 时按路径生成。
+- **方式二：直接传到模型桶（`upload`）**。模型桶是部署时创建的，所以分两步：
+  1. 运行 `./qwenctl deploy`，选「自己上传」。它建好桶后会在权重这一步停下，并打印带真实桶名的命令：
+     ```bash
+     aws s3 sync <本地权重目录> s3://<模型桶>/models/my-model/v1/ --region <region> --exclude _COMPLETE
+     ```
+  2. 在存放权重的机器上执行这条命令（CloudShell 磁盘不够，不要在那里传），传完后运行 `./qwenctl deploy --resume`。
+
+  上传的人要有这个目录的 `s3:PutObject` 和 `s3:ListBucket` 权限。没有传完就继续的话，会提示还缺哪些分片，不会上线。
+- **换了权重一定要换 `revision`**（最长 12 个字符，例如 `v2`）。同一个版本号第二次部署时会直接跳过，新权重不会生效。
+
+**先判断新模型能不能直接换**
+
+| 情况 | 要做什么 |
+|---|---|
+| 同架构，例如 `Qwen/Qwen3.6-35B-A3B-FP8`（37.5 GB） | 只改 `advanced.model` |
+| vLLM v0.32.0 支持的其他多模态模型 | 再按模型调整 `advanced.serving` 的上下文、并发、图片数 |
+| 纯文本模型 | 再把 `advanced.serving.max_images_per_request` 设为 0 |
+| 需要额外的 vLLM 参数 | 写在 `advanced.serving.extra_args`，例如 `["--reasoning-parser=qwen3"]`。qwenctl 自己管理的参数（端口、上下文、TP 等）不能在这里改。`--trust-remote-code` 会执行模型仓库里的代码，只用于信任的模型 |
+| 需要更新版本的 vLLM | 改 `versions.json` 里 vLLM 镜像的 tag 和 digest，并重新验证冷启动和性能 |
+| 显存放不下 | 在 `cli/qwenctl/catalog.py` 里新增 GPU profile，并重新部署 |
+
+**显存**：主力和回退机型都要放得下，否则回退会失效。g7e 每副本 96 GB，g6-tp2 每副本 2 × 24 GB。现在 37.5 GB 的权重在 g6-tp2 上每卡只剩 1.29 GiB 给 KV cache，**比它更大的模型基本不能用 g6-tp2 回退**。从 Hugging Face / ModelScope 下载时，单个权重文件不能超过 20 GB（下载 Job 的临时盘上限）。
+
+**切换时会发生什么**
+- **会中断或减容**：每次先停一个副本再起新的（§1.3）。minReplicas = 1 时服务中断，直到新副本就绪；新模型起不来就会一直中断。请在低峰期做。
+- **新旧模型会混着回答**：多副本滚动期间，两个模型共用同一个 Service。
+- **客户端不用改**：对外的模型名仍然是 `qwen-vl`，Service 地址也不变。所以从模型名看不出实际用的是哪个模型。
+- 编译缓存按模型区分，第一个新副本要重新编译，多约 90 s。
+- `enable_thinking` 是 Qwen 的参数，其他模型的 chat template 不一定认。
+
+**换完必须重新做的**
+1. 跑验收脚本（§5.2），再用客户的真实图片评测准确率。
+2. 重新压测 `C_sla`，写入 `advanced.scaling.c_sla`（§4.8），否则扩缩容阈值不准。
+3. 确认模型的许可证允许商用。
+
+**回滚**：把 `advanced.model` 改回原来的内容，再运行 `--update`。旧权重还在 S3 上，不用重新下载，但同样要滚动重启。确认不再需要后，再手工删除旧模型的 S3 目录。
+
+> **验证情况（2026-12-23）**：在马来西亚集群上，用 1.5 GB 的小模型（Qwen3-0.6B）实测了四种来源的权重准备，全部通过。下载并校验最大的权重文件用时：Hugging Face 22 s，ModelScope 国际站 40 s，国内站 24 s（各测一次，速度会波动）。默认模型的 15 个大文件，在 ModelScope 两个站点上的 sha256 和 Hugging Face 完全一致。
+> **没有验证的**：换模型之后的推理（需要 GPU）；从 ModelScope 完整下载 37.5 GB；私有模型的 token；内部镜像站；跨账号、跨 region 的 `s3` 来源；KMS 加密的源桶
+
 ---
 
 ## 6. 可观测性：如何使用
 
-### 6.1 当前可用的手段
+### 6.1 有什么、在哪里看
 
-| 想知道什么 | 用什么 | 在哪里看 |
+部署时默认启用 CloudWatch 可观测性（`advanced.observability.enabled`）。部署完成时会打印面板地址，也在 `<name>-observability` 栈的输出 `DashboardUrl` 里。
+
+| 想知道什么 | 在哪里看 |
+|---|---|
+| **服务现在好不好、扩容卡在哪一层、延迟、GPU、成本** | CloudWatch 面板 `<name>-inference` |
+| **出问题了要通知我** | 14 个 CloudWatch 告警 → SNS 邮件（下表） |
+| **一次冷启动慢在哪一段** | 面板里的「最近的冷启动」，或日志组 `/qwenctl/<name>/coldstart` |
+| vLLM 的日志（Pod 删掉后还在） | 日志组 `/qwenctl/<name>/app` |
+| Karpenter、KEDA、Prometheus、负载均衡控制器、CoreDNS 的日志 | 日志组 `/qwenctl/<name>/platform` |
+| Kubernetes 事件（EKS 自己只保留 1 小时） | 日志组 `/qwenctl/<name>/events` |
+| 谁改了集群里的什么 | EKS 审计日志（§6.6） |
+| 网络流量 | VPC Flow Logs |
+| 更细的推理指标 | 集群内 Prometheus，保留 6 小时（§6.4） |
+
+**组件**（命名空间 `qwenctl-observability`）
+- **Fluent Bit**：收集容器日志。默认只跑在系统节点和 GPU 节点上，只收 vLLM 和平台组件的日志，**不收客户业务的日志**。健康检查和抓取指标的访问日志会被过滤掉。
+- **observer**：每分钟把约 30 个关键指标写进 CloudWatch，转存 Kubernetes 事件，并给每次冷启动写一条分段记录。它对集群只读。
+- **dcgm-exporter**：GPU 利用率、显存、温度、功耗，只跑在 GPU 节点上，不需要特权。
+
+**隐私**：vLLM 默认不记录 prompt 和图片，实测日志里搜不到请求内容。会打开请求日志的 vLLM 参数在 `extra_args` 里不允许使用。
+
+**告警**
+
+| 告警 | 什么时候响 | 先做什么 |
 |---|---|---|
-| 服务和副本是否正常 | Deployment、Pod、ScaledObject、HPA 的状态 | `kubectl`（§6.2） |
-| 为什么扩容 / 没扩容 | KEDA 的触发器状态和事件、HPA 的期望副本数 | `kubectl describe scaledobject`（§6.3） |
-| GPU 节点为什么起不来（ICE、配额） | Karpenter 事件和日志、NodeClaim 状态 | `kubectl`（§6.3） |
-| 推理负载、延迟、KV cache | vLLM 指标（集群内 Prometheus，**只保留 6 小时**） | PromQL（§6.4） |
-| 一次冷启动慢在哪一段 | Pod 和 NodeClaim 的状态时间、镜像拉取事件、vLLM 启动日志 | §6.5 |
-| vLLM、Karpenter、KEDA 的日志 | 容器日志（**还没有集中采集**，Pod 删掉后日志就没了） | `kubectl logs`（§6.6） |
-| 谁在什么时候改了集群里的什么 | EKS 控制面审计日志（保留 30 天） | CloudWatch Logs Insights（§6.6） |
-| 节点和 GPU 硬件是否健康 | EKS Node Monitoring Agent 写到节点上的状态（内核、网络、存储、容器运行时） | `kubectl describe node`（§6.7） |
-| 网络流量 | VPC Flow Logs（保留 30 天） | CloudWatch Logs |
+| `service-down` | 需要副本，但 15 分钟没有任何就绪副本 | 看 `events` 里有没有 `InsufficientCapacityError` |
+| `gpu-capacity` | 有副本 10 分钟调度不上（没货或配额不够） | 看面板上回退副本是否已经就绪 |
+| `saturated` | 副本数已到上限，还在排队，持续 3 分钟 | 确认配额后调大 `gpu.maxReplicas` |
+| `latency` | E2E P95 超过 `e2e_p95_seconds`（默认 10 秒），持续 5 分钟 | 看排队时间和 KV cache |
+| `server-errors` | 5 分钟里有 3 分钟返回 5xx | 看 `app` 日志 |
+| `kv-cache` | KV cache 超过 90%，持续 5 分钟 | 检查图片大小和 `max_num_seqs` |
+| `prometheus-down` / `autoscaler-degraded` | 扩缩容拿不到指标，持续 5 分钟 | 查 `monitoring`、`keda` 命名空间 |
+| `gpu-unhealthy` / `system-nodes` | GPU 或系统节点不健康，持续 5 分钟 | `kubectl describe node`（§6.7） |
+| `restarts` | 15 分钟里 vLLM 有 3 个时间点发生重启 | 看 `app` 日志 |
+| `coldstart-stuck` / `coldstart-slow` | 启动超过 15 分钟没就绪 / 一次冷启动超过 8 分钟 | 看 `coldstart` 日志 |
+| `observer-down` | 监控自己停了 | 查 `qwenctl-observability` 命名空间。这时其他告警都不可信 |
 
-**计划中（CloudWatch 模式）**：容器日志集中采集到 CloudWatch Logs、Kubernetes 事件长期保存、关键指标写入 CloudWatch Metrics、面板（冷启动、弹性链路、推理 SLO、GPU 健康、成本）、告警（扩容失明、扩不出节点、冷启动劣化、SLA、GPU 故障），以及冷启动分段自动记录（coldstart-tracer）。设计见 [02 可观测性设计](02-observability-design.md)。
+暂停 GPU（§5.5）时期望副本数是 0，不会误报 `service-down`。
+
+**邮件通知**：填了告警邮箱后，会收到一封 AWS 的订阅确认邮件，**必须点击确认**，否则收不到告警。没填的话，用栈输出 `AlarmTopicArn` 自己订阅：
+
+```bash
+aws sns subscribe --topic-arn <AlarmTopicArn> --protocol email --notification-endpoint ops@example.com
+```
+
+**可以调的**（`config.json` 的 `advanced.observability`，改完运行 `--update`）
+
+| 字段 | 默认 | 作用 |
+|---|---|---|
+| `enabled` | 新部署 `true`；旧版本升级上来是 `false` | 旧部署要手动打开，升级不会自动新增资源和费用 |
+| `e2e_p95_seconds` | 10 | 延迟告警的阈值，按你的 SLA 改 |
+| `extra_log_namespaces` | `[]` | 另外采集这些业务命名空间的日志，例如 `["my-app"]`。这时 Fluent Bit 会跑到所有节点，日志费用随业务日志量增长 |
+| `log_retention_days` | app 14 天、coldstart 90 天 | app 的保留期同时用于 `app`、`platform`、`events` |
+
+**费用**：约 $15~20/月（自定义指标约 $12，告警 $1.4，其余是面板和日志），不含你自己加的业务日志。
+
+**关掉**：把 `enabled` 改成 `false` 再运行 `--update`，会删掉集群内的组件；CloudFormation 栈 `<name>-observability` 要自己删除（日志会一起删掉）。
+
+**常用查询**（CloudWatch Logs Insights）
+
+```
+# 冷启动各段的平均耗时（选 coldstart 日志组）
+filter status = "ready"
+| stats count(*) as n, pct(total_s, 90) as p90, avg(phases.schedule_s) as wait_node, avg(phases.image_pull_s) as image, avg(phases.weight_load_s) as weights, avg(phases.engine_init_s) as engine by path, instance_type
+
+# 哪种机型在哪个 AZ 没货（选 events 日志组）
+filter reason = "InsufficientCapacityError"
+| parse message "sufficient * capacity in the Availability Zone you requested (*)" as type, az
+| stats count(*) as n by type, az
+```
+
+冷启动记录里的 `schedule_s` 是等节点的时间，包括等 GPU 有货；`path` 为 `cold` 表示新开了节点，`warm` 表示用了已有节点。
+
+**还没有的**：Grafana（AMG / AMP）、请求级 trace（X-Ray）、客户 ALB 的 5xx 和 WAF 告警、网关访问日志。
 
 ### 6.2 日常巡检
 
@@ -624,7 +819,7 @@ kubectl -n kube-system logs deploy/karpenter -c controller --since=30m | grep -i
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | 主力 Pod 一直 Pending，事件里是 `InsufficientCapacityError` | 这个 AZ 暂时没有这种机型（ICE） | 等回退副本自动扩出（约 3 分钟判定 + 冷启动）。长期办法是给常驻副本预留容量（ODCR），但需要等 ODCR 支持上线（§4.2） |
-| 回退副本也起不来 | 回退机型也 ICE，或者 G/VT 配额不够 | 检查 Service Quotas `L-DB2E81BA`；提额 |
+| 回退副本也起不来（`service-down` 告警） | 回退机型也 ICE（2026-12-23 实测遇到过），或者 G/VT 配额不够 | 先看事件：是 `InsufficientCapacityError` 就联系 AWS 落实容量，提额没有用；是配额错误才去提额（Service Quotas `L-DB2E81BA`） |
 | ScaledObject 的 `READY` 为 False，或者事件里有 `KEDAScalerFailed` | Prometheus 不可用 | `kubectl -n monitoring get pods`。这期间副本数保持不变 |
 | 副本数顶在 maxReplicas，`num_requests_waiting` 持续 > 0 | 容量不够 | 调大 maxReplicas（§5.4），先确认配额 |
 
@@ -651,9 +846,11 @@ q 'sum by (gpu_profile) (vllm:num_requests_running)'
 | 主力 Pod 调度不上的个数（回退触发器） | `count(((time() - kube_pod_created{namespace="qwen-vl",pod=~"vllm-g7e-1gpu-[a-z0-9]+-[a-z0-9]+"}) > 180) and on(pod) (kube_pod_status_unschedulable{namespace="qwen-vl"} == 1)) or vector(0)` |
 | 可用副本数 | `kube_deployment_status_replicas_available{namespace="qwen-vl"}` |
 
-> Karpenter 和 KEDA 自身的指标目前没有采集。出于安全考虑，Prometheus 只加载推理命名空间和 monitoring 命名空间里的监控对象。它们的状态请用 §6.3 的命令看。
+> Karpenter 的指标只采集面板和告警要用的几个；KEDA 的状态由 observer 直接从 ScaledObject 读取。出于安全考虑，Prometheus 只加载推理命名空间和 monitoring 命名空间里的监控对象。
 
 ### 6.5 一次冷启动的时间线
+
+启用可观测性后，每次冷启动会自动记录各段耗时（§6.1），一般不用手工查。没有启用，或者要核对细节时用下面的命令：
 
 ```bash
 POD=<vllm Pod 名>
@@ -670,14 +867,16 @@ kubectl -n qwen-vl logs $POD -c vllm | grep -E "Model loading took|torch.compile
 ```
 
 注意：
-- Kubernetes 的事件（Events）在 EKS 上只保留约 1 小时，超过 1 小时就查不到 `Pulled` 之类的事件了，所以要尽快查。Pod 和 NodeClaim 的状态时间会一直保留到对象被删除。
+- Kubernetes 的事件（Events）在 EKS 上只保留约 1 小时。更早的查 `/qwenctl/<name>/events` 日志组（启用可观测性时）。Pod 和 NodeClaim 的状态时间会一直保留到对象被删除。
 - 编译缓存命中时，`torch.compile took` 在 1 s 以内，`Initial profiling/warmup run took` 也在 1 s 以内；未命中时分别约 30 s 和 60 s。
 - `Model loading took ... seconds` 是权重加载时间，37.5 GB 除以它就是实际的流式读取吞吐。
 
 ### 6.6 日志
 
+历史日志（包括已经删除的 Pod）在 CloudWatch 日志组里查（§6.1）。看实时日志用 kubectl：
+
 ```bash
-kubectl -n qwen-vl logs deploy/vllm-g6-tp2 -c vllm --since=10m              # vLLM（换成有副本在运行的 profile；Pod 删除后日志也没了）
+kubectl -n qwen-vl logs deploy/vllm-g6-tp2 -c vllm --since=10m              # vLLM（换成有副本在运行的 profile）
 kubectl -n kube-system logs deploy/karpenter -c controller --since=30m      # Karpenter：选了什么机型、为什么失败
 kubectl -n keda logs deploy/keda-operator --since=30m                       # KEDA：扩缩容决策
 kubectl -n qwen-vl get jobs -l app=model-sync                               # 权重同步（Job 完成 24 小时后自动删除；已同步过时不会创建 Job）
@@ -719,7 +918,7 @@ kubectl describe node <节点名> | sed -n '/Conditions/,/Addresses/p'
 | 项 | 现状 | 计划 |
 |---|---|---|
 | 访问控制 | vLLM 没有认证，Service 只在集群内 | 网关（internal ALB / 公网 HTTPS + API Key、限流、请求和图片校验）+ NetworkPolicy 只放行网关。**交付生产前必须完成** |
-| 可观测性 | 只有 §6 的手段，没有面板、告警和日志集中采集 | CloudWatch 模式（[02](02-observability-design.md)） |
+| 可观测性 | CloudWatch 模式已实现（§6.1）；没有 Grafana、请求级 trace、客户 ALB / WAF 告警 | Grafana 模式（[02](02-observability-design.md)） |
 | 运维命令 | 只有 `preflight`、`deploy` | `status`、`test`、`scale`、`destroy` |
 | 镜像来源 | Docker Hub 匿名拉取（有限流风险） | 同步到客户 ECR；镜像预缓存 |
 | 图片像素上限 | 服务端没有限制 | 在网关阶段统一校验 |
@@ -736,8 +935,8 @@ kubectl describe node <节点名> | sed -n '/Conditions/,/Addresses/p'
 | 容器安全 | vLLM 容器以 root 运行；chart 里的镜像用 tag，没有用 digest | 生产加固 |
 | 配置备份 | 只在客户端 `~/.qwenctl/` 下 | 存到 S3（带版本）和 SSM |
 
-**部署工具的已知问题**（下一版修复）：
-- 部署过程中的部分提示和实际情况不一致：确认页写「首次约 20 分钟」，实际约 30~40 分钟（含权重同步）；提示里提到的 `./qwenctl test` 还没有实现。
+**部署工具已修复的问题**：
+- 已修复：部署时长、没有实现的能力（网关、异步通道、Bedrock 溢出、告警）在界面上的提示和实际不一致。
 - 已修复：环境检查不再要求用不到的 CodeBuild 权限；已有同名部署时，`deploy` 会直接拒绝并提示改用 `--update` / `--resume`，不会再覆盖保存的配置。
 
 **成本**：GPU 部分的估算见 [01 §11](01-architecture-design.md#11-成本估算gpu-部分730-h月)。注意主力和回退各自最多 maxReplicas 个副本，主力没货、回退打满时，成本按回退机型算（g6.12xlarge 每副本约 $2.90/h）。
@@ -748,10 +947,11 @@ kubectl describe node <节点名> | sed -n '/Conditions/,/Addresses/p'
 
 | 对象 | 名称 |
 |---|---|
-| CloudFormation 栈 | `<name>-network`、`<name>-eks`、`<name>-serving`（`<name>` 默认 `qwen-vl`） |
+| CloudFormation 栈 | `<name>-network`、`<name>-eks`、`<name>-serving`、`<name>-observability`（`<name>` 默认 `qwen-vl`） |
 | EKS 集群 | `<name>` |
 | 推理命名空间 / Service | `qwen-vl` / `qwen-vl:8000` |
 | vLLM Deployment / ScaledObject | `vllm-<profile>` |
-| GPU NodePool | `gpu-<profile>`；通用节点池 `general` |
+| GPU NodePool | `gpu-<profile>`；通用节点池 `general`、`general-near-gpu`（同 AZ 模式） |
+| 可观测性 | 命名空间 `qwenctl-observability`；日志组 `/qwenctl/<name>/{app,platform,events,coldstart}`；面板 `<name>-inference`；告警 `<name>-<告警名>`；指标命名空间 `QwenVL` |
 | S3 前缀 | 权重 `models/<模型>/<revision 前 12 位>/`；编译缓存 `compile-cache/<profile>/<key>/` |
 | 本地目录 | `~/.qwenctl/<name>/`；工具在 `~/.qwenctl/bin/` |

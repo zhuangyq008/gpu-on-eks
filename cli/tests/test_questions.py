@@ -3,6 +3,7 @@ from dataclasses import replace
 import pytest
 
 from qwenctl.advanced import load_advanced
+from qwenctl.catalog import GPU_QUOTA_CODE, STANDARD_QUOTA_CODE
 from qwenctl.console import Aborted
 from qwenctl.gateway import Certificate, VpcDns
 from qwenctl.models import SubnetRef
@@ -187,3 +188,26 @@ def test_validators():
     assert "不是合法的 CIDR" in validate_cidrs("300.0.0.0/8")
     assert validate_email("") is None
     assert validate_email("a@b.co") is None
+
+
+def test_unimplemented_options_are_labelled(gw):
+    """网关、告警等还没有实现：提问时必须说清楚只保存选择。"""
+    _, out = _ask(gw, ["", "", "", "", "", "ops@example.com"])
+    assert "当前版本的推理 API 只能在集群内访问" in out
+    assert "点击确认后才能收到告警" in out
+    assert "qwenctl test" not in out
+
+
+def test_fallback_quota_shortfall_warns():
+    """64 vCPU 够 8 个 g7e 副本，但回退到 g6.12xlarge 只够 1 台（2 个副本）。"""
+    _, out = _ask(
+        FakeGateway(quotas={GPU_QUOTA_CODE: 64.0, STANDARD_QUOTA_CODE: 1152.0}), [], assume_defaults=True
+    )
+    assert "现有配额最多跑 2 个副本；跑满 8 个需要 192 vCPU" in out
+
+
+def test_enough_fallback_quota_does_not_warn():
+    _, out = _ask(
+        FakeGateway(quotas={GPU_QUOTA_CODE: 768.0, STANDARD_QUOTA_CODE: 1152.0}), [], assume_defaults=True
+    )
+    assert "现有配额最多跑" not in out

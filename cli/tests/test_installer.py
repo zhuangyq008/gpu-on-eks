@@ -74,6 +74,10 @@ def _cache_archive(members=None) -> bytes:
     return buffer.getvalue()
 
 
+# 可观测性的采集组件，另有 test_observability.py 覆盖
+COLLECTOR_NAMESPACES = ("qwenctl-observability", "monitoring")
+
+
 class FakeRunner:
     def __init__(
         self,
@@ -382,7 +386,7 @@ def _applied(runner, kind, manager="qwenctl"):
         for c in runner.calls
         if c["input"] and c["args"][c["args"].index("--field-manager") + 1] == manager
         for i in _items(c["input"])
-        if i["kind"] == kind
+        if i["kind"] == kind and i["metadata"].get("namespace") not in COLLECTOR_NAMESPACES
     ]
 
 
@@ -391,7 +395,11 @@ def _manager_order(runner):
     order = []
     for c in runner.calls:
         if c["input"] and "--field-manager" in c["args"]:
-            names = [i["metadata"]["name"] for i in _items(c["input"]) if i["kind"] == "Deployment"]
+            names = [
+                i["metadata"]["name"]
+                for i in _items(c["input"])
+                if i["kind"] == "Deployment" and i["metadata"]["namespace"] not in COLLECTOR_NAMESPACES
+            ]
             if names:
                 order.append((c["args"][c["args"].index("--field-manager") + 1], names))
     return order
@@ -402,7 +410,7 @@ def test_model_sync_and_serving_phases(tmp_path):
     ctx, out = _ctx(tmp_path, runner)
     run_install(ctx, resume=False)
     (job,) = _applied(runner, "Job")
-    env = {e["name"]: e["value"] for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
+    env = {e["name"]: e.get("value") for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
     assert env["S3_BUCKET"] == "qwen-vl-serving-modelbucket-abc"
     assert env["S3_PREFIX"] == "models/qwen3.5-35b-a3b-fp8/9d1823d2dee6/"
     deployments = {d["metadata"]["name"]: d["spec"]["replicas"] for d in _applied(runner, "Deployment")}
@@ -423,7 +431,7 @@ def test_model_sync_failure_shows_job_logs(tmp_path):
 
 def test_model_sync_timeout(tmp_path):
     ctx, _ = _ctx(tmp_path, FakeRunner(job_status={"active": 1}))
-    with pytest.raises(InstallError, match="权重同步超过 60 分钟"):
+    with pytest.raises(InstallError, match="权重同步超过 180 分钟"):
         run_install(ctx, resume=False)
 
 

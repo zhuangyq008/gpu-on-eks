@@ -1,14 +1,14 @@
 # PoC 方案设计：EKS 上弹性部署 Qwen3.5-35B-A3B 图片分析服务（低冷启动）
 
-> 版本：v0.4 | 日期：2026-11-04 | 目标 Region：**ap-southeast-5（马来西亚）**；§2.2 的 us-east-1 数据作为对照（部署时使用 CloudShell 所在的 region）
+> 版本：v0.5 | 日期：2026-12-23 | 目标 Region：**ap-southeast-5（马来西亚）**；§2.2 的 us-east-1 数据作为对照（部署时使用 CloudShell 所在的 region）
 > 状态：**方案设计（目标架构）**。待确认问题见 §13。已经实现的部分以 [04 架构与使用手册](04-architecture-and-operations.md) 为准，实测数据见 [05 测试报告](05-test-report.md)。
 
-**设计与当前实现的差异（2026-11-04）**
+**设计与当前实现的差异（2026-12-23）**
 
 | 本文的设计 | 当前实现 |
 |---|---|
 | §3 / §6 入口：WAF → ALB → Envoy AI Gateway（API Key、负载感知路由、背压）；SQS 异步通道；Bedrock 溢出 | **尚未实现**。服务只在集群内（ClusterIP），没有认证。马来西亚没有可用的 Bedrock 模型，溢出不可用 |
-| §3 指标：Prometheus remote_write → AMP → AMG；ADOT；DCGM Exporter | 只部署了精简的集群内 Prometheus：只抓 vLLM 和 kube-state-metrics，保留 6 小时，给 KEDA 用。GPU 健康由 EKS Node Monitoring Agent 提供。其余计划中（[04 §6](04-architecture-and-operations.md#6-可观测性如何使用)） |
+| §3 指标：Prometheus remote_write → AMP → AMG；ADOT；DCGM Exporter | CloudWatch 模式：observer 把关键指标写入 CloudWatch，配面板和告警；日志用 Fluent Bit；GPU 指标用 DCGM Exporter（[04 §6](04-architecture-and-operations.md#6-可观测性如何使用)）。AMP / AMG、ADOT、trace 未实现 |
 | §4.2 (1) 镜像：同步到 ECR + EBS 快照预缓存 | 改为 GPU 节点本地 NVMe（RAID0）+ SOCI 并行拉取，镜像仍从 Docker Hub 拉取：89 s → 52 s。ECR 和 EBS 快照待评估 |
 | §4.2 (3) 编译缓存：CI 在每种 GPU 上预热后上传 | 改为部署时由 qwenctl 从首个就绪副本保存到 S3（部署者凭证写入，vLLM 只读），之后的副本用 initContainer 恢复：引擎初始化 139 s → 25 s |
 | §4.2 (5) 常驻副本用 ODCR | GPU NodePool 的容量类型允许了 `reserved`，环境检查会提示已有的 ODCR；但 EC2NodeClass 没有配置容量预留选择器，**Karpenter 目前不会主动指定或优先使用 ODCR**（open 类型是否被 EC2 自动套用未验证） |
@@ -26,12 +26,12 @@
 |---|---|
 | 模型 | `Qwen/Qwen3.5-35B-A3B-FP8`（37.5 GB）；同架构的 `Qwen3.6-35B-A3B-FP8` 作为 PoC 对比项，基础设施零改动 |
 | 部署单元 | 主力机型 **1 副本 = 1 GPU = 1 节点**，不做 TP，扩容粒度最小、启动链路最短；只有回退机型 g6.12xlarge 用 TP=2（§2.3） |
-| GPU | 用 **GPU profile** 按 region 自动选择（§2.3）。马来西亚：主选 **g7e.2xlarge**（RTX PRO 6000 96GB，**只有 apse5-az2 有货**），回退 **g6.12xlarge**（4×L4，TP=2，每节点 2 副本，需 PoC 验证）。us-east-1：g7e + g6e。PoC 按「满足 SLA 时的单位吞吐成本」定 |
+| GPU | 用 **GPU profile** 按 region 自动选择（§2.3）。马来西亚：主选 **g7e.2xlarge**（RTX PRO 6000 96GB，**只有 apse5-az2 提供**），回退 **g6.12xlarge**（4×L4，TP=2，每节点 2 副本，需 PoC 验证）。us-east-1：g7e + g6e。PoC 按「满足 SLA 时的单位吞吐成本」定 |
 | 推理引擎 | vLLM（固定版本，当前 stable v0.32.0），关闭 thinking，限制图片像素和数量 |
 | 弹性 | KEDA（vLLM 队列/并发指标 + SQS 积压 + cron）→ HPA → Karpenter（多机型、多 AZ，ODCR 兜底） |
 | 冷启动 | 默认链路 **10~25 min → 目标 ≤3 min**（新节点）/ **≤90 s**（复用保温节点） |
 | 削峰 | 同步走网关做负载感知路由 + 背压；能异步的走 SQS；可选溢出到 Bedrock `qwen3-vl-235b-a22b` |
-| 可用区 | **2 个 AZ**，部署时按 GPU 有没有货自动选择（马来西亚实测结果：apse5-az1 + apse5-az2） |
+| 可用区 | **2 个 AZ**，部署时按 GPU 机型在哪些 AZ 提供自动选择（马来西亚实测结果：apse5-az1 + apse5-az2） |
 | 非 GPU 业务 | 集群同时承载客户的普通业务：系统节点（托管节点组，带污点）+ 通用 CPU 节点池（Karpenter，不带污点）+ GPU 节点池（带 `nvidia.com/gpu` 污点），三者隔离（§3.1） |
 | 交付 | 客户在 CloudShell（或跳板机）运行 `qwenctl`，回答 4 个问题；AWS 资源走 CDK → CloudFormation，集群内组件由客户端 helm/kubectl 安装（见 [03](03-deployment-parameters.md)） |
 
@@ -77,13 +77,14 @@ KV 估算：10 层 × 2(K/V) × 2 heads × 256 × 2 B ≈ 20 KB/token；linear a
 
 ### 2.3 马来西亚（ap-southeast-5）实测（2026-11-03）
 
-| 实例 | GPU | On-Demand $/h | 有货的 AZ（AZ ID） | 定位 |
+| 实例 | GPU | On-Demand $/h | 提供的 AZ（AZ ID） | 定位 |
 |---|---|---|---|---|
 | **g7e.2xlarge** | RTX PRO 6000 96GB | **5.762**（us-east-1 的 1.7 倍） | **仅 apse5-az2** | 主力，TP=1 |
 | g6.12xlarge | 4× L4 24GB（共 96GB） | 5.797（每副本 ≈ 2.90） | apse5-az1、apse5-az2 | 回退，TP=2，每节点 2 副本 |
 | g6.2xlarge / gr6 | 1× L4 24GB | 1.231 / 1.939 | apse5-az1、apse5-az2 | 放不下 FP8 权重（37.5 GB），不用 |
 | g6e、p5、p4d | — | — | 不提供 | — |
 
+- **「提供」不等于「有容量」**：11 月测试期间 g7e 一直没货；2026-12-23 实测 g6.12xlarge 在两个 AZ 也没货。这意味着主力和回退可能同时开不出来，**上线前必须落实容量**（ODCR 或和 AWS 确认）。
 - **g7e 只在一个 AZ**：主力副本没有 AZ 级高可用，az2 出现 ICE 或故障时由 g6.12xlarge 在两个 AZ 兜底。
 - **g6.12xlarge TP=2 的风险**：每卡 24 GB，放下一半权重（约 18.8 GB）后 KV 余量只有每卡 1~2 GB，并发能力和 L4 上 FP8 MoE kernel 的性能都要 PoC 实测。KV 不够时的备选是 GPTQ-Int4（24.4 GB）+ TP=2，代价是精度。
 - 其他服务：AMP、X-Ray、CodeBuild、CloudShell、EKS 1.34~1.37 都可用；**AMG 不可用**（新加坡/悉尼/东京有）；**Bedrock 没有 Qwen3-VL**，溢出选项不可用。
@@ -138,7 +139,7 @@ KV 估算：10 层 × 2(K/V) × 2 heads × 256 × 2 B ≈ 20 KB/token；linear a
 
 | 节点类型 | 管理方式 | 机型 | 污点 | 运行什么 |
 |---|---|---|---|---|
-| 系统节点 | EKS 托管节点组，固定 2 台 | m7g.large（Graviton，按 AZ 供货自动选） | `CriticalAddonsOnly` | Karpenter、CoreDNS、KEDA、Prometheus 等插件（ADOT 计划中） |
+| 系统节点 | EKS 托管节点组，固定 2 台 | m7g.large（Graviton，按 AZ 供货自动选） | `CriticalAddonsOnly` | Karpenter、CoreDNS、KEDA、Prometheus 、observer 等插件 |
 | 通用 CPU 节点 | Karpenter NodePool | 默认 x86、按需实例，上限 200 vCPU（高级配置可改） | 无 | **客户的非 GPU 业务**、网关数据面、异步 Worker |
 | GPU 节点 | Karpenter NodePool，每个 GPU profile 一个 | 见 §2.3 | `nvidia.com/gpu` | 只有 vLLM（带对应 toleration） |
 
@@ -426,6 +427,19 @@ spec:
 
 **场景假设**：谷值常驻 2 副本；工作日峰值时段 10 h/天，平均额外 4 副本（峰值最高 10 副本）。
 
+**马来西亚（ap-southeast-5，On-Demand 单价 2026-12-23 查询）**
+
+| 方案 | 单价 | 常驻 2 副本 | 弹性部分（1,200 副本·h/月） | GPU 月成本 | 对比按峰值固定 10 副本 |
+|---|---|---|---|---|---|
+| g7e.2xlarge | $5.762/h，每台 1 副本 | $8,412 | $6,914 | **$15,326** | $42,060 → 省 64% |
+| g6.12xlarge（每台装满 2 副本） | $5.797/h，每副本 $2.898 | $4,232 | $3,478 | **$7,710** | $21,158 → 省 64% |
+
+- g6.12xlarge 一行是下限：2 个副本分散到两个 AZ 时要开 2 台，常驻部分就是 $8,463/月。
+- 两种机型的单副本吞吐没有对比过，g6 的上下文和并发上限也更小。**要压测后按「同等吞吐」比较**，不能只看单价。
+- 固定成本约 $340/月（EKS 控制面、2 台系统节点、1 个 NAT、5 个接口终端节点、WAF），不含日志、流量和客户业务节点。
+
+**us-east-1（对照）**
+
 | 方案 | 常驻 2 副本 | 弹性部分（1,200 副本·h/月） | GPU 月成本 | 对比按峰值固定 10 副本 |
 |---|---|---|---|---|
 | g7e.2xlarge 全 On-Demand | $4,910 | $4,036 | **$8,946** | $24,551 → 省 64% |
@@ -436,7 +450,7 @@ spec:
 - 注意：g6e 单副本吞吐预计低于 g7e，相同流量下需要更多副本。**必须在 PoC 压测后按「同等吞吐」重新比较**，上表只是单价层面的比较。
 - 其他费用约 $300~500/月：EKS 控制面 $73、Graviton 系统节点、ALB/WAF、AMP/AMG、Interface Endpoints、EBS 快照、S3。Bedrock 溢出按 token 计费，只在突发时产生。
 - **PoC 预算**：约 900 GPU·h（g7e 600 h + g6e 300 h）≈ **$2.7K**，加上其他费用，合计约 $3~3.5K。
-- **马来西亚（ap-southeast-5）**：g7e.2xlarge $5.762/h，常驻 2 副本 ≈ **$8,412/月**（是 us-east-1 的 1.7 倍）；g6.12xlarge 每副本 ≈ $2.90/h。PoC 预算按 900 GPU·h 估算约 **$4.6~5.2K**（GPU 部分），需要按 PoC 实际的机型组合重算。
+- **马来西亚 PoC 预算**：g7e 单价是 us-east-1 的 1.7 倍，按 900 GPU·h 估算约 **$4.6~5.2K**（GPU 部分），需要按 PoC 实际的机型组合重算。
 
 ---
 
@@ -444,11 +458,12 @@ spec:
 
 | 风险 | 影响 | 缓解 |
 |---|---|---|
-| us-east-1 GPU 容量不足（ICE） | 扩不出来，冷启动无上限 | ODCR 保基线；g7e/g6e 两种机型 × 2 个 AZ，优先选两种机型都有货的 AZ；必要时增加 p5.4xlarge 作为第三档回退 |
+| us-east-1 GPU 容量不足（ICE） | 扩不出来，冷启动无上限 | ODCR 保基线；g7e/g6e 两种机型 × 2 个 AZ，优先选两种机型都提供的 AZ；必要时增加 p5.4xlarge 作为第三档回退 |
 | L40S 上 block-FP8 MoE kernel 性能不达预期 | g6e 性价比下降 | PoC 对比 FP8 和 GPTQ-Int4；或者 g7e 单选 |
 | vLLM 版本对 Qwen3.5 hybrid 架构的支持（prefix caching 在 hybrid 模型上仍是 experimental） | 稳定性 | 固定版本 + 回归压测；prefix caching 视实测再开 |
 | EBS 快照 lazy load 导致首读慢 | 镜像阶段比预期慢 | 实测；备选 SOCI parallel pull，或卷初始化速率/FSR |
 | Bedrock 溢出模型不一致 | 输出格式和质量有差异 | 默认关闭；开启前做回归评测并在响应中标记来源 |
+| **主力和回退机型同时没货**（2026-12-23 实测遇到） | 推理服务完全起不来 | 上线前落实容量；`service-down` 和 `gpu-capacity` 告警能及时发现；评估增加第三种回退机型 |
 | 马来西亚 g7e 只在 apse5-az2 | 主力副本没有 AZ 级高可用；az2 ICE 时扩容只能靠回退机型 | g6.12xlarge 在两个 AZ 兜底；常驻副本优先用 ODCR 锁定 az2 的 g7e 容量 |
 | g6.12xlarge TP=2 的 KV 余量小 | 回退时并发能力低 | PoC 实测；不够时改用 GPTQ-Int4 + TP=2 |
 | 马来西亚没有 AMG | Grafana 模式要跨 region 或自建 | 默认 CloudWatch 模式（02 §1.2）；Grafana 方案待定（§13 第 8 条） |

@@ -120,7 +120,12 @@ def test_same_size_but_unverified_object_is_replaced(tmp_path, fake_download):
 
 
 def test_main_writes_manifest_and_skips_when_complete(monkeypatch, fake_download):
-    siblings = [_sibling(".gitattributes"), _sibling("model.safetensors"), _sibling("config.json", lfs=False)]
+    siblings = [
+        _sibling(".gitattributes"),
+        _sibling("_COMPLETE"),
+        _sibling("model.safetensors"),
+        _sibling("config.json", lfs=False),
+    ]
     monkeypatch.setattr(
         model_sync,
         "HfApi",
@@ -136,3 +141,51 @@ def test_main_writes_manifest_and_skips_when_complete(monkeypatch, fake_download
     assert manifest["files"]["config.json"]["sha256"] == HELLO_SHA256
     uploads = len(s3.uploads)
     assert model_sync.main() == 0 and len(s3.uploads) == uploads  # 已完成：直接跳过
+
+
+def test_modelscope_lists_and_downloads_in_ranges(monkeypatch, tmp_path):
+    content = bytes(range(256)) * 10
+    listing = {
+        "Code": 200,
+        "Data": {
+            "Files": [
+                {"Type": "tree", "Path": "sub", "Size": 0},
+                {"Type": "blob", "Path": "sub/a.safetensors", "Size": len(content), "Sha256": "abc"},
+            ]
+        },
+    }
+    seen, failed = [], []
+
+    def fake_get(url, headers=None):
+        seen.append(url)
+        if "/repo/files" in url:
+            return 200, json.dumps(listing).encode()
+        start, end = (int(x) for x in headers["Range"][len("bytes=") :].split("-"))
+        if start == 1000 and not failed:
+            failed.append(1)
+            raise OSError("connection reset")  # 应该自动重试
+        return 206, content[start : end + 1]
+
+    monkeypatch.setenv("MODEL_ENDPOINT", "https://ms.example")
+    monkeypatch.setattr(model_sync, "_get", fake_get)
+    monkeypatch.setattr(model_sync, "CHUNK", 1000)
+    monkeypatch.setattr(model_sync.time, "sleep", lambda s: None)
+    (sibling,) = model_sync.ms_list("org/m", "rev")
+    assert sibling.lfs.sha256 == "abc"
+    path = model_sync.ms_download("org/m", sibling, "rev", str(tmp_path))
+    with open(path, "rb") as handle:
+        assert handle.read() == content
+    assert failed and "https://ms.example/models/org/m/resolve/rev/sub/a.safetensors" in seen
+
+
+def test_modelscope_unknown_model_is_reported(monkeypatch):
+    monkeypatch.setenv("MODEL_ENDPOINT", "https://ms.example")
+    monkeypatch.setattr(model_sync, "_get", lambda *a: (200, b'{"Code": 404, "Message": "nope"}'))
+    with pytest.raises(model_sync.IntegrityError, match="nope"):
+        model_sync.ms_list("org/m", "rev")
+
+
+@pytest.mark.parametrize("name", ["/etc/passwd", "../x", "a/../../x"])
+def test_unsafe_file_names_are_rejected(name):
+    with pytest.raises(model_sync.IntegrityError):
+        model_sync.check_name(name)

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from typing import List
+from typing import Any, List, Mapping
 
 from .capacity import estimate_cost
 from .console import Console
+from .model_source import describe
 from .models import DeploymentConfig
+from .placement import PREFER_GPU_AZ, preferred_zone
 from .preflight import PreflightReport
 
 
@@ -16,7 +18,7 @@ def show_preflight(console: Console, report: PreflightReport) -> None:
         console.status(check.status, check.title, check.detail)
 
 
-def summary_lines(config: DeploymentConfig, report: PreflightReport) -> List[str]:
+def summary_lines(config: DeploymentConfig, report: PreflightReport, model: Mapping[str, Any]) -> List[str]:
     a = config.answers
     general = config.advanced["general_nodes"]
     lines = [
@@ -24,8 +26,10 @@ def summary_lines(config: DeploymentConfig, report: PreflightReport) -> List[str
         f"  账号 / Region {config.account} / {config.region}",
         f"  集群管理员    {config.admin_principal_arn}",
         f"  AZ           {', '.join(z.label for z in config.selection.zones)}",
+        f"  应用和 GPU    {_affinity_text(config)}",
         *_network_lines(config),
         *_endpoint_lines(config),
+        f"  模型          {describe(model)}",
         f"  API 访问      {_access_text(config)}",
         f"  GPU 副本      {a.capacity.min_replicas} ~ {a.capacity.max_replicas}（按优先级回退）",
         *_gpu_lines(config),
@@ -34,14 +38,33 @@ def summary_lines(config: DeploymentConfig, report: PreflightReport) -> List[str
             f"  通用 CPU 节点 {'/'.join(general['arch'])}，{'/'.join(general['capacity_types'])}，"
             f"上限 {general['cpu_limit']} vCPU（客户的非 GPU 业务）"
         ),
-        f"  异步通道      {'启用' if a.features.async_channel else '不启用'}",
-        f"  Bedrock 溢出  {'启用' if a.features.bedrock_overflow else '不启用'}",
-        f"  告警邮箱      {a.features.alert_email or '不发送'}",
+        f"  异步通道      {'已预留（功能还没有实现；SQS 接口终端节点见上）' if a.features.async_channel else '不启用'}",
+        f"  Bedrock 溢出  {_planned(a.features.bedrock_overflow)}",
+        f"  告警邮箱      {a.features.alert_email or '没有填（告警只在控制台显示）'}",
         f"  Web 应用入口  {'启用（AWS Load Balancer Controller + WAF）' if a.features.web_ingress else '不启用'}",
         f"  ExternalDNS   {('、'.join(z.name for z in a.features.dns_zones)) if a.features.dns_zones else '不启用'}",
-        f"  可观测性      {'Grafana（AMG）' if config.observability_mode == 'grafana' else 'CloudWatch'}",
+        f"  可观测性      {_observability_text(config)}",
     ]
     return lines + _cost_lines(config, report)
+
+
+def _planned(chosen: bool) -> str:
+    """还没有实现的能力：不能显示成「启用」，免得客户以为部署完就能用。"""
+    return "已选择（只保存选择，功能还没有实现）" if chosen else "不启用"
+
+
+def _affinity_text(config: DeploymentConfig) -> str:
+    if config.advanced["network"]["az_affinity"] == PREFER_GPU_AZ:
+        return f"优先同一个 AZ：{preferred_zone(config.to_dict())}（没有容量时用另一个 AZ）"
+    return "分散在两个 AZ（会有跨 AZ 流量费）"
+
+
+def _observability_text(config: DeploymentConfig) -> str:
+    if not config.advanced["observability"]["enabled"]:
+        return "不启用（只有集群内 Prometheus 和 EKS 控制面日志）"
+    extra = config.advanced["observability"]["extra_log_namespaces"]
+    scope = f"，另外采集命名空间 {'、'.join(extra)} 的日志" if extra else ""
+    return f"CloudWatch：面板、告警、vLLM 和平台组件日志、冷启动记录{scope}"
 
 
 def _network_lines(config: DeploymentConfig) -> List[str]:
@@ -89,15 +112,13 @@ def _cost_lines(config: DeploymentConfig, report: PreflightReport) -> List[str]:
     )
     if cost.baseline_monthly is None or cost.peak_hourly is None:
         return []
-    text = (
-        f"常驻 ≈ ${cost.baseline_monthly:,.0f}/月；满载 ≈ ${cost.peak_hourly:,.2f}/h（GPU 部分，On-Demand）"
-    )
+    text = f"常驻 ≈ ${cost.baseline_monthly:,.0f}/月；满载 ≈ ${cost.peak_hourly:,.2f}/h（GPU 部分，On-Demand，按主力机型 {primary.instance_type} 计算）"
     return [f"  预计成本      {text}"]
 
 
 def _access_text(config: DeploymentConfig) -> str:
     acc = config.answers.access
     if acc.mode == "internal":
-        return "仅 VPC 内部（internal ALB）"
+        return "仅集群内（ClusterIP，没有认证）；网关上线后提供 internal ALB"
     cidrs = ", ".join(acc.allowed_cidrs) if acc.allowed_cidrs else "⚠ 对整个公网开放（已确认）"
-    return f"公网 HTTPS，证书 {acc.certificate_arn}，来源 {cidrs}"
+    return f"当前仅集群内（没有认证）；网关上线后开放公网 HTTPS，证书 {acc.certificate_arn}，来源 {cidrs}"

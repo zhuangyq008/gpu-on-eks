@@ -17,7 +17,7 @@ def test_malaysia_picks_az2_and_az1():
 def test_malaysia_warns_about_single_az_g7e_and_experimental_fallback():
     sel = select_azs(MY_ZONES, MY_OFFERINGS, PROFILES)
     text = "\n".join(sel.warnings)
-    assert "g7e.2xlarge 只在 apse5-az2 (ap-southeast-5b) 有货" in text
+    assert "g7e.2xlarge 只在 apse5-az2 (ap-southeast-5b) 提供" in text
     assert "g6.12xlarge 兜底" in text
     assert "需要 PoC 验证" in text
     assert "没有 AZ 级高可用" not in text

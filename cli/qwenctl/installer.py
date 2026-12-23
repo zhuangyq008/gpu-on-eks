@@ -12,10 +12,10 @@ import json
 import os
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
-from . import compile_cache
+from . import compile_cache, observability
 from .addons import (
     ADMISSION_POLICIES,
     KEDA_NAMESPACE,
@@ -32,10 +32,12 @@ from .addons import (
 )
 from .autoscaling import pod_monitor, scaled_objects
 from .console import Console
-from .manifests import render
+from .manifests import NEAR_GPU_POOL, render
+from .model_source import S3, UPLOAD, split_s3_uri, with_model
 from .paths import DeploymentPaths, write_private
+from .placement import preferred_zone
 from .runner import CommandError, Runner
-from .serving import base_manifests, model_prefix, sync_job, vllm_deployments
+from .serving import SYNC_DEADLINE_SECONDS, base_manifests, model_prefix, sync_job, vllm_deployments
 
 KARPENTER_NAMESPACE = "kube-system"
 HELM_TIMEOUT = "10m"
@@ -311,6 +313,33 @@ def _cluster_addons(ctx: InstallContext) -> None:
         ctx.console.line(f"      alb.ingress.kubernetes.io/wafv2-acl-arn: {waf}")
 
 
+def _observability(ctx: InstallContext) -> None:
+    """日志、指标、事件和冷启动记录的采集组件。放在权重同步和 vLLM 之前：首次冷启动也会被记录下来。"""
+    if not observability.enabled(ctx.config):
+        for target in observability.outside_objects(ctx.config):
+            ctx.runner.run(_kubectl(ctx, "delete", *target, "--ignore-not-found"), capture=True)
+        ctx.runner.run(
+            _kubectl(ctx, "delete", "namespace", observability.NAMESPACE, "--ignore-not-found"), capture=True
+        )
+        ctx.console.status("info", "没有启用 CloudWatch 可观测性（advanced.observability.enabled），跳过")
+        return
+    # observer 的只读 Role 建在推理命名空间里，首次部署时它还不存在
+    _apply(ctx, [namespace_manifest(ctx.config["serving"]["namespace"])])
+    _apply(ctx, observability.manifests(ctx.config, ctx.versions))
+    for workload in (f"daemonset/{observability.FLUENT_BIT}", f"deployment/{observability.OBSERVER}"):
+        ctx.runner.run(
+            _kubectl(ctx, "-n", observability.NAMESPACE, "rollout", "status", workload, "--timeout=5m")
+        )
+    outputs = stack_outputs(ctx, "observability")
+    ctx.console.status("ok", f"面板：{outputs.get('DashboardUrl', '见 CloudWatch 控制台')}")
+    if ctx.config["features"]["alertEmail"]:
+        ctx.console.status("info", "告警会发到配置的邮箱：请先在邮件里点击确认订阅，否则收不到")
+    else:
+        ctx.console.status(
+            "warn", f"没有填告警邮箱，告警只能在控制台看到。订阅 SNS 主题：{outputs.get('AlarmTopicArn', '')}"
+        )
+
+
 def _warn_if_controller_left_behind(ctx: InstallContext) -> None:
     """关掉 Web 应用入口时，控制器的 IAM 角色已经在 cdk-deploy 阶段删掉了。这里不自动卸载控制器：
     还有 Ingress / NLB 的话，卸载后它们的负载均衡器会遗留下来继续计费，要按 docs/04 §5.8 的顺序人工处理。"""
@@ -388,6 +417,12 @@ def _apply(ctx: InstallContext, manifests: Sequence[Mapping[str, Any]], manager:
 
 def _nodepools(ctx: InstallContext) -> None:
     _apply(ctx, render(ctx.config, eks_outputs(ctx), ctx.versions["bottlerocket"]))
+    zone = preferred_zone(ctx.config)
+    if zone:
+        ctx.console.status("info", f"应用和 GPU 优先放在同一个 AZ：{zone}（没有容量时会用另一个 AZ）")
+        return
+    # 以前启用过、现在关掉：删掉这个节点池，上面的 Pod 会被驱逐（遵守 PDB）并重新调度
+    ctx.runner.run(_kubectl(ctx, "delete", "nodepool", NEAR_GPU_POOL, "--ignore-not-found"), capture=True)
 
 
 def _verify(ctx: InstallContext) -> None:
@@ -404,7 +439,7 @@ def _verify(ctx: InstallContext) -> None:
 
 
 # 等待时间（秒）；测试里会替换 _sleep / _now
-SYNC_TIMEOUT = 3600
+SYNC_TIMEOUT = SYNC_DEADLINE_SECONDS
 SERVING_TIMEOUT = 1500
 POLL_INTERVAL = 15
 _sleep = time.sleep
@@ -453,6 +488,101 @@ def _already_synced(ctx: InstallContext, bucket: str) -> bool:
     return exists
 
 
+def _copy_from_s3(ctx: InstallContext, bucket: str) -> None:
+    """从客户自己的 S3 路径复制到模型桶：S3 服务端复制，数据不经过本机；用部署者的凭证，
+    不需要给集群里的角色加源桶权限。可以重复执行：已经复制过的文件会跳过。"""
+    uri = ctx.versions["model"]["s3_uri"]
+    source_bucket, source_prefix = split_s3_uri(uri)
+    region = (
+        _aws_text(ctx, "s3api", "head-bucket", "--bucket", source_bucket, "--query", "BucketRegion")
+        or ctx.region
+    )
+    found = _weights_problem(ctx, source_bucket, source_prefix, region)
+    if found:
+        raise InstallError("model-sync", f"{uri} {found}")
+    target = f"s3://{bucket}/{model_prefix(ctx.config, ctx.versions)}"
+    ctx.console.status("info", f"从 {uri} 复制到 {target}（S3 服务端复制，不经过本机）")
+    ctx.runner.run(
+        ["aws", "s3", "sync", uri, target, "--exclude", "_COMPLETE", "--no-progress"]
+        # 不复制 tag：否则还要源桶的 s3:GetObjectTagging 权限
+        + ["--copy-props", "none", "--source-region", region, "--region", ctx.region]
+    )
+    _mark_complete(ctx, bucket)
+
+
+def _use_uploaded(ctx: InstallContext, bucket: str) -> None:
+    """客户直接上传到模型桶。还没传（或没传完）时停下来，给出准确的上传命令；传完 --resume 继续。"""
+    prefix = model_prefix(ctx.config, ctx.versions)
+    found = _weights_problem(ctx, bucket, prefix, ctx.region)
+    if found:
+        raise InstallError(
+            "model-sync",
+            f"s3://{bucket}/{prefix} {found}\n"
+            "      在存放权重的机器上运行（CloudShell 的磁盘放不下，不要在这里传）：\n"
+            f"        aws s3 sync <本地权重目录> s3://{bucket}/{prefix} --region {ctx.region} --exclude _COMPLETE\n"
+            "      全部传完后再继续",
+        )
+    _mark_complete(ctx, bucket)
+
+
+def _weights_problem(ctx: InstallContext, bucket: str, prefix: str, region: str) -> Optional[str]:
+    """目录里是不是一份完整的 Hugging Face 格式权重。有分片索引时逐个核对，防止没传完就上线。"""
+    listed = _aws_text(
+        ctx,
+        *["s3api", "list-objects-v2", "--bucket", bucket, "--prefix", prefix],
+        *["--query", "Contents[].[Key]", "--region", region],
+    )
+    names = {key[len(prefix) :] for key in listed.splitlines()}
+    if "config.json" not in names or not any(n.endswith(".safetensors") and "/" not in n for n in names):
+        return (
+            "下没有找到 config.json 和 .safetensors 权重。需要完整的 Hugging Face 格式目录"
+            "（config、tokenizer、processor、safetensors），并且直接放在这一级"
+        )
+    if WEIGHTS_INDEX not in names:
+        return None
+    body = _aws_text(ctx, "s3", "cp", f"s3://{bucket}/{prefix}{WEIGHTS_INDEX}", "-", "--region", region)
+    try:
+        shards = set(json.loads(body)["weight_map"].values())
+    except (ValueError, KeyError, AttributeError, TypeError):
+        return f"里的 {WEIGHTS_INDEX} 读不出来，可能没有传完整"
+    missing = sorted(shards - names)
+    return f"里还缺 {len(missing)} 个权重分片（例如 {missing[0]}）" if missing else None
+
+
+def _mark_complete(ctx: InstallContext, bucket: str) -> None:
+    prefix = model_prefix(ctx.config, ctx.versions)
+    ctx.runner.run(
+        ["aws", "s3api", "put-object", "--bucket", bucket, "--key", prefix + "_COMPLETE"]
+        + ["--region", ctx.region],
+        capture=True,
+    )
+    ctx.console.status(
+        "ok", f"权重已就绪：s3://{bucket}/{prefix}（分片齐全；内容以你提供的为准，不校验哈希）"
+    )
+
+
+WEIGHTS_INDEX = "model.safetensors.index.json"
+
+
+def _aws_text(ctx: InstallContext, *args: str) -> str:
+    try:
+        output = ctx.runner.run(["aws", *args, "--output", "text"], capture=True).stdout.strip()
+    except CommandError as exc:
+        raise InstallError("model-sync", f"读取 S3 上的权重目录失败：{_reason(exc)}") from exc
+    return "" if output == "None" else output
+
+
+def _clear_finished_job(ctx: InstallContext, ns: str, job: str) -> None:
+    """同名 Job 已经结束（上次失败，或者完成后 _COMPLETE 被删掉）时先删掉：
+    Job 名由内容决定，不删的话重跑只会读到上次的结果，不会真的重试。正在运行的不动。"""
+    status = _get_json(ctx, "-n", ns, "get", "job", job, "--ignore-not-found").get("status", {})
+    failed = any(
+        c.get("type") == "Failed" and c.get("status") == "True" for c in status.get("conditions", [])
+    )
+    if failed or status.get("succeeded"):
+        ctx.runner.run(_kubectl(ctx, "-n", ns, "delete", "job", job, "--ignore-not-found"), capture=True)
+
+
 def _model_sync(ctx: InstallContext) -> None:
     ns = ctx.config["serving"]["namespace"]
     bucket = _model_bucket(ctx)
@@ -462,8 +592,14 @@ def _model_sync(ctx: InstallContext) -> None:
         )
         _apply(ctx, base_manifests(ctx.config))
         return
+    own_weights = {S3: _copy_from_s3, UPLOAD: _use_uploaded}.get(ctx.versions["model"]["source"])
+    if own_weights:
+        _apply(ctx, base_manifests(ctx.config))
+        own_weights(ctx, bucket)
+        return
     manifests = sync_job(ctx.config, ctx.versions, bucket)
     job = next(m["metadata"]["name"] for m in manifests if m["kind"] == "Job")
+    _clear_finished_job(ctx, ns, job)
     _apply(ctx, base_manifests(ctx.config) + manifests)
     deadline = _now() + SYNC_TIMEOUT
     while _now() < deadline:
@@ -688,7 +824,8 @@ PHASES: Tuple[Phase, ...] = (
     ("metrics", "安装集群内 Prometheus（给 KEDA 做扩缩容查询）", _metrics),
     ("keda", "安装 KEDA", _keda),
     ("addons", "安装集群插件：默认存储（gp3）、Web 应用入口（按部署时的选择）", _cluster_addons),
-    ("model-sync", "同步模型权重到 S3（首次约 5 分钟）", _model_sync),
+    ("observability", "安装可观测性：日志、指标、事件采集（CloudWatch）", _observability),
+    ("model-sync", "准备模型权重：放进 S3 模型桶（首次几分钟，取决于来源的下载速度）", _model_sync),
     ("serving", "部署 vLLM 推理服务（首次约 5~8 分钟）", _serving),
 )
 
@@ -709,6 +846,14 @@ def _save_state(path: str, state: Mapping[str, Any]) -> None:
 def run_install(ctx: InstallContext, resume: bool, phases: Sequence[Phase] = PHASES) -> Dict[str, Any]:
     """返回最终状态。resume=True 时跳过已完成的阶段；否则全部重新执行（用于更新）。"""
     state: Dict[str, Any] = load_state(ctx.paths.state) if resume else {"completed": []}
+    ctx = replace(ctx, versions=with_model(ctx.versions, ctx.config))
+    model = model_prefix(ctx.config, ctx.versions)
+    if state.get("model", model) != model:
+        # 换了模型再 --resume：不能跳过权重同步，否则 vLLM 会去读还不存在的目录
+        ctx.console.status("info", "模型和上次部署的不一样，重新执行权重同步和之后的阶段")
+        keys = [key for key, _, _ in phases]
+        redo = set(keys[keys.index("model-sync") :]) if "model-sync" in keys else set()
+        state = {**state, "completed": [k for k in state["completed"] if k not in redo]}
     done = set(state["completed"])
     for index, (key, title, action) in enumerate(phases, start=1):
         ctx.console.heading(f"[{index}/{len(phases)}] {title}")
@@ -719,7 +864,11 @@ def run_install(ctx: InstallContext, resume: bool, phases: Sequence[Phase] = PHA
             action(ctx)
         except CommandError as exc:
             raise InstallError(key, f"{exc}") from exc
-        state = {"completed": [*state["completed"], key], "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        state = {
+            "completed": [*state["completed"], key],
+            "model": model,
+            "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        }
         _save_state(ctx.paths.state, state)
         ctx.console.status("ok", "完成")
     return state

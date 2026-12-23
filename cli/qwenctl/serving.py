@@ -14,6 +14,8 @@ from typing import AbstractSet, Any, Dict, List, Mapping, Optional
 
 from . import compile_cache
 from .addons import namespace_manifest
+from .model_source import DEFAULT_ENDPOINTS, HUGGINGFACE
+from .placement import ZONE_KEY, preferred_zone, zone_preference
 
 Manifest = Dict[str, Any]
 
@@ -22,6 +24,10 @@ SERVED_MODEL_NAME = "qwen-vl"
 VLLM_PORT = 8000
 STREAMER_CONCURRENCY = 16
 STARTUP_TIMEOUT_SECONDS = 1800
+SYNC_DEADLINE_SECONDS = 3 * 3600  # 跨境下载可能只有约 10 MB/s，37.5 GB 要 1 小时以上
+# 私有 / 需要授权的 Hugging Face 模型：客户自己建这个 Secret（docs/04 §5.9），没有就匿名下载
+TOKEN_SECRET = "model-source-token"
+TOKEN_KEY = "token"
 SYNC_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "model_sync.py")
 
 
@@ -33,8 +39,12 @@ def model_prefix(config: Mapping[str, Any], versions: Mapping[str, Any]) -> str:
 
 
 def image_ref(versions: Mapping[str, Any]) -> str:
+    return pinned_image(versions, "vllm")
+
+
+def pinned_image(versions: Mapping[str, Any], name: str) -> str:
     """按 digest 引用镜像（tag 可以被重新推送）。"""
-    image = versions["images"]["vllm"]
+    image = versions["images"][name]
     repository = image["tag"].rsplit(":", 1)[0]
     return f"{repository}@{image['digest']}"
 
@@ -93,11 +103,22 @@ def _service_account(namespace: str, name: str) -> Manifest:
     }
 
 
+def _token_env(model: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """token 只经 Secret 传给 Job，不进部署配置和命令行。只发给 Hugging Face 官方站，不发给镜像站。"""
+    if model["source"] != HUGGINGFACE or model["endpoint"] != DEFAULT_ENDPOINTS[HUGGINGFACE]:
+        return []
+    ref = {"name": TOKEN_SECRET, "key": TOKEN_KEY, "optional": True}
+    return [{"name": "HF_TOKEN", "valueFrom": {"secretKeyRef": ref}}]
+
+
 def sync_job(config: Mapping[str, Any], versions: Mapping[str, Any], bucket: str) -> List[Manifest]:
     """权重同步：跑在通用 CPU 节点上，用 vLLM 镜像（自带 huggingface_hub + boto3）。"""
     ns = config["serving"]["namespace"]
     script = _sync_script()
+    model = versions["model"]
     env = {
+        "MODEL_SOURCE": model["source"],
+        "MODEL_ENDPOINT": model["endpoint"],
         "MODEL_ID": versions["model"]["id"],
         "MODEL_REVISION": versions["model"]["revision"],
         "S3_BUCKET": bucket,
@@ -120,7 +141,7 @@ def sync_job(config: Mapping[str, Any], versions: Mapping[str, Any], bucket: str
         "metadata": {"namespace": ns, "labels": {"app": "model-sync"}},
         "spec": {
             "backoffLimit": 2,
-            "activeDeadlineSeconds": 3600,
+            "activeDeadlineSeconds": SYNC_DEADLINE_SECONDS,
             "ttlSecondsAfterFinished": 86400,
             "template": {
                 "metadata": {"labels": {"app": "model-sync"}},
@@ -138,7 +159,7 @@ def sync_job(config: Mapping[str, Any], versions: Mapping[str, Any], bucket: str
                             "name": "sync",
                             "image": image_ref(versions),
                             "command": ["python3", "/scripts/model_sync.py"],
-                            "env": [{"name": k, "value": v} for k, v in env.items()],
+                            "env": [{"name": k, "value": v} for k, v in env.items()] + _token_env(model),
                             "resources": {
                                 "requests": {"cpu": "2", "memory": "4Gi"},
                                 "limits": {"memory": "8Gi"},
@@ -185,7 +206,9 @@ def vllm_args(
 ) -> List[str]:
     serving = config["advanced"]["serving"]
     limits = effective_limits(config, profile)
+    # 0 = 纯文本模型：不传多模态参数
     mm_limit = {"image": limits["max_images"], "video": 0}
+    mm_args = [f"--limit-mm-per-prompt={json.dumps(mm_limit)}"] if limits["max_images"] else []
     return [
         f"s3://{bucket}/{model_prefix(config, versions)}",
         "--load-format=runai_streamer",
@@ -195,10 +218,27 @@ def vllm_args(
         f"--max-model-len={limits['max_model_len']}",
         f"--max-num-seqs={limits['max_num_seqs']}",
         f"--gpu-memory-utilization={serving['gpu_memory_utilization']}",
-        f"--limit-mm-per-prompt={json.dumps(mm_limit)}",
+        *mm_args,
         "--host=0.0.0.0",
         f"--port={VLLM_PORT}",
+        *serving.get("extra_args", []),
     ]
+
+
+def _zone_placement(config: Mapping[str, Any]) -> Dict[str, Any]:
+    zone = preferred_zone(config)
+    if zone:
+        return {"affinity": zone_preference(zone)}
+    return {
+        "topologySpreadConstraints": [
+            {
+                "maxSkew": 1,
+                "topologyKey": ZONE_KEY,
+                "whenUnsatisfiable": "ScheduleAnyway",
+                "labelSelector": {"matchLabels": APP_LABEL},
+            }
+        ]
+    }
 
 
 def vllm_deployment(
@@ -263,14 +303,7 @@ def vllm_deployment(
                     "serviceAccountName": config["serving"]["vllmServiceAccount"],
                     "nodeSelector": {"qwenctl/gpu-profile": profile["name"]},
                     "tolerations": [{"key": "nvidia.com/gpu", "operator": "Exists", "effect": "NoSchedule"}],
-                    "topologySpreadConstraints": [
-                        {
-                            "maxSkew": 1,
-                            "topologyKey": "topology.k8s.aws/zone-id",
-                            "whenUnsatisfiable": "ScheduleAnyway",
-                            "labelSelector": {"matchLabels": APP_LABEL},
-                        }
-                    ],
+                    **_zone_placement(config),
                     "terminationGracePeriodSeconds": 180,
                     "initContainers": [
                         compile_cache.restore_container(

@@ -18,15 +18,17 @@ from .console import Aborted, Console
 from .endpoints import plan_endpoints, wanted_interface_endpoints
 from .gateway import AwsGateway, GatewayError
 from .installer import InstallError
+from .model_source import describe, with_model
 from .models import DeploymentConfig, migrate_config
 from .names import is_hosted_zone, is_k8s_name
 from .paths import DeploymentPaths, write_private
+from .placement import preferred_zone
 from .preflight import PreflightReport, pick_system_instance_type, run_preflight
-from .questions import MAX_DNS_ZONES, ask_all
+from .questions import MAX_DNS_ZONES, ask_all, ask_az_affinity, ask_model_source
 from .render import show_preflight, summary_lines
 from .store import save_config
 from .toolchain import ToolError
-from .versions import VersionsError
+from .versions import VersionsError, load_versions
 
 EXIT_OK = 0
 EXIT_PREFLIGHT_FAILED = 1
@@ -68,7 +70,6 @@ def _default_install(request: InstallRequest) -> None:  # pragma: no cover — �
     from .paths import INFRA_DIR, bin_dir
     from .runner import SubprocessRunner
     from .toolchain import detect_arch, ensure_tools, missing_commands
-    from .versions import load_versions
 
     missing = missing_commands()
     if missing:
@@ -217,6 +218,7 @@ def _deploy(
             "确实要从头来，先删掉保存的配置）"
         )
     answers, selection = ask_all(con, report, gw, advanced)
+    advanced = ask_model_source(con, ask_az_affinity(con, selection, advanced))
     system_type = pick_system_instance_type(selection, report.offerings)
     if system_type is None:
         con.status("fail", "所选 AZ 里没有可用的系统节点机型")
@@ -241,11 +243,14 @@ def _deploy(
         advanced=advanced,
     )
     _check_scaling(config.to_dict())
+    model = _resolve_model(config.to_dict())
     con.heading("[3/3] 确认")
-    for line in summary_lines(config, report):
+    for line in summary_lines(config, report, model):
         con.line(line)
     if not args.plan:
-        con.line("  确认后会在这个账号里创建上面的资源（CloudFormation + Helm），首次约 20 分钟")
+        con.line(
+            "  确认后会在这个账号里创建上面的资源（CloudFormation + Helm），首次约 30~40 分钟（含权重同步）"
+        )
     if not con.ask_bool("继续？", True):
         raise Aborted("已取消")
     path = save_config(config, args.output or DeploymentPaths.for_name(report.name).config)
@@ -284,6 +289,7 @@ def _resume(con: Console, gw: AwsGateway, args: argparse.Namespace, install: Ins
     migrated = migrate_config(config)
     validate(migrated["advanced"])  # 手改过的高级配置也要重新校验
     _check_scaling(migrated)
+    con.status("info", f"模型：{describe(_resolve_model(migrated))}")
     if migrated != config:
         write_private(path, json.dumps(migrated, ensure_ascii=False, indent=2) + "\n")
         con.status("info", "已为保存的配置补上新版本新增的字段（不改变你的选择）")
@@ -304,10 +310,19 @@ _PREFIX = re.compile(r"^[a-z0-9][a-z0-9._-]*/$")
 
 
 def _check_scaling(config: Mapping[str, Any]) -> None:
-    """扩缩容配置（比如 advanced.scaling.c_sla 里的 profile 名）要到最后的 serving 阶段才用到：
+    """扩缩容和 AZ 放置的配置（比如 advanced.scaling.c_sla 里的 profile 名）要到最后的 serving 阶段才用到：
     在安装开始前先生成一次，写错了马上报，而不是等十几分钟之后。"""
     try:
         scaled_objects(config)
+        preferred_zone(config)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
+
+
+def _resolve_model(config: Mapping[str, Any]) -> Mapping[str, Any]:
+    """模型来源写错了要在安装开始前报错。"""
+    try:
+        return with_model(load_versions(), config)["model"]
     except ValueError as exc:
         raise ConfigError(str(exc)) from exc
 
@@ -415,6 +430,8 @@ def _print_done(con: Console, name: str, config: Mapping[str, Any]) -> None:
         "      客户的非 GPU 业务直接 kubectl apply 即可，会调度到通用 CPU 节点池（Karpenter 按需扩出节点）"
     )
     con.line("      持久卷：默认 StorageClass 是加密的 gp3；HPA 可以按 CPU / 内存扩缩容（metrics-server）")
+    if config["advanced"]["observability"].get("enabled"):
+        con.line(f"      可观测性：CloudWatch 面板 {name}-inference，用法见 docs/04 §6")
     if (config.get("addons") or {}).get("ingress", {}).get("enabled"):
         con.line(
             "      Web 应用入口：Ingress 用 ingressClassName: alb；公网 ALB 请挂 WAF（ARN 见上面的提示），"

@@ -105,7 +105,7 @@ PROFILES: Tuple[GpuProfile, ...] = (
     ),
 )
 
-# 系统节点（托管节点组，跑 Karpenter 和插件），按顺序取第一个在两个 AZ 都有货的
+# 系统节点（托管节点组，跑 Karpenter 和插件），按顺序取第一个在两个 AZ 都提供的
 SYSTEM_INSTANCE_CANDIDATES: Tuple[str, ...] = ("m7g.large", "m6g.large", "m8g.large")
 SYSTEM_NODE_COUNT = 2
 SYSTEM_NODE_VCPUS = 2

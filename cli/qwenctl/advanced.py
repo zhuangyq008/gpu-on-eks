@@ -7,15 +7,25 @@ import ipaddress
 import re
 from typing import Any, Dict, Mapping, Optional, Tuple
 
+from . import model_source
 from .names import is_k8s_name
 
 DEFAULTS: Mapping[str, Mapping[str, Any]] = {
+    # 用哪个模型、权重从哪里来（model_source.py）。都不填 = versions.json 里锁定的默认模型，从 Hugging Face 下载
+    "model": {
+        "source": model_source.HUGGINGFACE,
+        "id": None,
+        "revision": None,
+        "endpoint": None,
+        "s3_uri": None,
+    },
     "serving": {
         "max_model_len": 32768,
         "max_images_per_request": 4,
         "max_image_pixels": 2097152,
         "gpu_memory_utilization": 0.92,
         "max_num_seqs": 128,
+        "extra_args": [],
     },
     "scaling": {
         "c_sla": {},
@@ -37,9 +47,14 @@ DEFAULTS: Mapping[str, Mapping[str, Any]] = {
         "eks_endpoint": "public-and-private",
         # auto = 新建 VPC 时创建、现有 VPC 时不创建；客户用集中式终端节点时设为 off
         "interface_endpoints": "auto",
+        # spread = 尽量分散到两个 AZ；prefer-gpu-az = 应用和 GPU 优先放在同一个 AZ（placement.py）
+        "az_affinity": "spread",
     },
     "compliance": {"kms_key_arn": None, "tags": {}, "extra_admin_role_arns": []},
     "observability": {
+        "enabled": True,
+        "e2e_p95_seconds": 10,
+        "extra_log_namespaces": [],
         "amp": "auto",
         "log_retention_days": {"app": 14, "access": 30, "coldstart": 90},
     },
@@ -66,10 +81,12 @@ LOG_RETENTION_DAYS = frozenset(
 )
 
 _ENUMS: Mapping[Path, frozenset] = {
+    ("model", "source"): frozenset(model_source.SOURCES),
     ("general_nodes", "arch"): frozenset({"amd64", "arm64"}),
     ("general_nodes", "capacity_types"): frozenset({"on-demand", "spot"}),
     ("network", "eks_endpoint"): frozenset({"public-and-private", "private"}),
     ("network", "nat_gateways"): frozenset({1, 2}),
+    ("network", "az_affinity"): frozenset({"spread", "prefer-gpu-az"}),
     ("observability", "amp"): frozenset({"auto", "on", "off"}),
     ("network", "interface_endpoints"): frozenset({"auto", "on", "off"}),
     ("observability", "log_retention_days", "app"): LOG_RETENTION_DAYS,
@@ -79,9 +96,10 @@ _ENUMS: Mapping[Path, frozenset] = {
 
 _RANGES: Mapping[Path, Tuple[float, float]] = {
     ("serving", "gpu_memory_utilization"): (0.5, 0.98),
-    ("serving", "max_images_per_request"): (1, 16),
+    ("serving", "max_images_per_request"): (0, 16),
     ("serving", "max_num_seqs"): (1, 1024),
     ("scaling", "target_utilization"): (0.1, 1.0),
+    ("observability", "e2e_p95_seconds"): (0.1, 3600),
     ("scaling", "waiting_threshold"): (1, 1000),
     ("scaling", "kv_cache_threshold"): (0.1, 1.0),
     ("general_nodes", "cpu_limit"): (2, 10000),
@@ -163,8 +181,53 @@ def _bad_c_sla(key: Any, value: Any) -> bool:
     )
 
 
+# qwenctl 自己管理的 vLLM 参数：改了会破坏权重加载、探活、扩缩容或回退机型的显存上限
+_MANAGED_VLLM_ARGS = frozenset(
+    {
+        "--model",
+        "--config",
+        "--host",
+        "--port",
+        "--load-format",
+        "--model-loader-extra-config",
+        "--served-model-name",
+        "--tensor-parallel-size",
+        "--max-model-len",
+        "--max-num-seqs",
+        "--gpu-memory-utilization",
+        "--limit-mm-per-prompt",
+    }
+)
+_PROMPT_LOGGING_ARGS = frozenset({"--enable-log-requests", "--enable-log-outputs"})
+_VLLM_ARG = re.compile(r"(--[a-z][a-z0-9-]*)(=.*)?")
+
+
+def _extra_args_problem(args: Any) -> Optional[str]:
+    for arg in args:
+        match = _VLLM_ARG.fullmatch(arg) if isinstance(arg, str) else None
+        if not match:
+            return f"每一项都要写成 --name 或 --name=value：{arg!r}"
+        name = match.group(1)
+        # argparse 接受参数名的缩写：--max-model-l 也会覆盖 --max-model-len
+        if any(managed.startswith(name) for managed in _MANAGED_VLLM_ARGS):
+            return f"{name} 由 qwenctl 管理，不能在这里改"
+        if any(logged.startswith(name) for logged in _PROMPT_LOGGING_ARGS):
+            return f"{name} 会把用户的 prompt 写进日志，不允许打开"
+    return None
+
+
 def _validate_special(here: Path, dotted: str, value: Any) -> None:
     """有特殊格式要求的字段。"""
+    if here == ("observability", "extra_log_namespaces"):
+        bad = [v for v in value if not is_k8s_name(v)]  # 会拼进 Fluent Bit 的文件路径
+        if bad:
+            raise ConfigError(f"{dotted} 里有不合法的命名空间：{bad}")
+        return
+    if here == ("serving", "extra_args"):
+        found = _extra_args_problem(value)
+        if found:
+            raise ConfigError(f"{dotted}：{found}")
+        return
     if here == ("compliance", "tags"):
         bad = [k for k, v in value.items() if not isinstance(k, str) or not isinstance(v, str)]
         if bad:

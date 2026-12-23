@@ -4,24 +4,20 @@
 > 状态：**技术栈已确认采用混合方案**（见 §1.1）；展示层根据客户是否启用 IdC 自动选择（见 §1.2，2026-11-03 确认）
 > 指标名和日志格式已对照 **Karpenter（main 文档）、kube-state-metrics、kubelet（master）、vLLM v0.32.0 源码** 核实；升级版本后需要重新核对。
 
-**实现状态（2026-11-04）：本文是设计，大部分还没有实现。**
+**实现状态（2026-12-23）：CloudWatch 模式的核心已经实现，并在 ap-southeast-5 验证。** 用法见 [04 §6](04-architecture-and-operations.md#6-可观测性如何使用)。
 
-已实现：
-- 集群内 Prometheus（kube-prometheus-stack 精简版），只给 KEDA 扩缩容用；
-- EKS 控制面日志（api / audit / authenticator / scheduler）写入 CloudWatch Logs；
-- VPC Flow Logs；
-- EKS Node Monitoring Agent（节点和 GPU 健康状态）。
+| 本文的设计 | 实际实现 |
+|---|---|
+| Fluent Bit 用 `amazon-cloudwatch-observability` add-on | 单独的 Fluent Bit DaemonSet，默认只跑在系统和 GPU 节点上。add-on 会采集所有节点和客户业务，费用随节点数增长 |
+| ADOT federate → CloudWatch 白名单指标 | observer 直接用 PromQL 查集群内 Prometheus 再写入 CloudWatch，分位数在 PromQL 里算好 |
+| kubernetes-event-exporter、coldstart-tracer 两个组件 | 合并在 observer 里 |
+| 冷启动 15 段 | 10 段：调度、EC2 启动、节点引导、节点初始化、镜像、恢复缓存、容器到就绪、权重、编译、引擎初始化 |
+| 5 个面板 | 合成 1 个面板 |
+| DCGM Exporter 自己访问 GPU | 连接 EKS 节点监控 add-on 自带的 DCGM 服务，不需要特权 |
+| KEDA 指标 | 直接读 ScaledObject 的状态 |
+| X-Ray trace、AMP、AMG、网关日志和指标 | 未实现 |
 
-计划中：
-- Fluent Bit 容器日志、kubernetes-event-exporter；
-- ADOT / X-Ray、coldstart-tracer；
-- AMP / AMG、CloudWatch Metrics、Dashboards、Alarms；
-- DCGM Exporter。
-
-和本文设计不同的地方：
-- **Prometheus 不装 node-exporter、不抓 kubelet / API server / CoreDNS**。安全评审：node-exporter 需要 hostNetwork + hostPID，并且会跑在客户业务节点上。
-- **Prometheus 只加载推理命名空间和 monitoring 命名空间里的监控对象**，防止客户业务命名空间伪造扩缩容指标。所以 Karpenter 和 KEDA 自身的指标目前没有采集，落地时要在 monitoring 命名空间里为它们建 ServiceMonitor。
-- 本地保留 6 小时，不 remote_write。
+集群内 Prometheus 仍然不装 node-exporter，不抓 kubelet / API server / CoreDNS，也只加载可信命名空间里的监控对象。
 
 当前能用的观测手段和命令见 [04 §6](04-architecture-and-operations.md#6-可观测性如何使用)。
 

@@ -62,12 +62,28 @@
     "vllm": {
       "tag": "docker.io/vllm/vllm-openai:v0.32.0",
       "digest": "sha256:befccf0e7e4089aa23926bb6f887a85c0d46c2a99e6de5c5ffdf5cb7957c5b34"
+    },
+    "fluentBit": {
+      "tag": "public.ecr.aws/aws-observability/aws-for-fluent-bit:3.6.0",
+      "digest": "sha256:940db66f2f06d89f11b32e45b1f7a655f0735bcd10a6ef3bdeec9a2bc3a008e7"
+    },
+    "observer": {
+      "tag": "public.ecr.aws/lambda/python:3.13.2026.12.15.13",
+      "digest": "sha256:776bbf0b2d809b0a78067567a26dd35b711d02f80cbf516e430c309d8a5da452"
+    },
+    "dcgmExporter": {
+      "tag": "nvcr.io/nvidia/k8s/dcgm-exporter:4.8.0-4.10.0-distroless",
+      "digest": "sha256:6cb85cec88759cd5c71565db2dc9b77588ab3a43981bdc87ac5258589bdee1ed"
     }
   },
   "model": {
     "id": "Qwen/Qwen3.5-35B-A3B-FP8",
     "revision": "9d1823d2dee688a6b25e77009dc727688c44936e",
-    "sizeGB": 37.5
+    "sizeGB": 37.5,
+    "modelscope": {
+      "https://modelscope.ai": "e66deee18dfa9acd81a08a86c4d90622320942a1",
+      "https://modelscope.cn": "80ef06163dc47ac7755a2a4cf7e398dc7b198500"
+    }
   },
   "policies": {
     "_comment": "上游 IAM 策略原文放在 infra/lib/policies/，这里锁定来源和 sha256，CDK 测试会校验",

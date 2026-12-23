@@ -64,7 +64,7 @@ class AwsGateway(Protocol):
     def zones(self) -> Sequence[Zone]: ...
 
     def offerings(self, instance_types: Sequence[str]) -> Dict[str, FrozenSet[str]]:
-        """zone_id -> 有货的机型。"""
+        """zone_id -> 提供的机型。"""
 
     def quota(self, service_code: str, quota_code: str) -> Optional[float]: ...
 

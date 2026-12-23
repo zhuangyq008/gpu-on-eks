@@ -167,7 +167,7 @@ def test_prometheus_only_loads_monitors_from_trusted_namespaces():
         assert expr["key"] == "kubernetes.io/metadata.name" and expr["operator"] == "In"
         return expr["values"]
 
-    assert allowed(spec["podMonitorNamespaceSelector"]) == ["qwen-vl"]
+    assert allowed(spec["podMonitorNamespaceSelector"]) == ["qwen-vl", "monitoring"]
     for key in ("serviceMonitorNamespaceSelector", "ruleNamespaceSelector", "probeNamespaceSelector"):
         assert allowed(spec[key]) == ["monitoring"]
     assert "ruleSelectorNilUsesHelmValues" not in spec

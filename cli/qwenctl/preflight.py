@@ -27,6 +27,7 @@ from .gateway import AwsGateway, GatewayError
 from .identity import IdentityError, assumed_role_name, principal_arn
 
 OK, WARN, FAIL, INFO = "ok", "warn", "fail", "info"
+_OBS_PENDING = "Grafana 展示层还没有实现，两种情况都用 CloudWatch 面板和告警"
 
 REQUIRED_ACTIONS: Tuple[str, ...] = (
     "cloudformation:CreateStack",
@@ -175,6 +176,7 @@ def _select(
         return None, (Check(FAIL, "GPU 可用区", f"{exc}。需要换一个提供 {types} 的 region"),)
     zone_text = ", ".join(z.label for z in selection.zones)
     detail = "；".join(f"{p.profile.instance_type}: {', '.join(p.zone_ids)}" for p in selection.placements)
+    detail += "（这是提供机型的 AZ，不代表现在有容量，部署前请和 AWS 确认）"
     return selection, (Check(OK, f"AZ: {zone_text}", detail),) + tuple(
         Check(WARN, w) for w in selection.warnings
     )
@@ -203,7 +205,9 @@ def _gpu_quota(gw: AwsGateway, selection: Optional[AzSelection]) -> Tuple[Option
         p.profile for p in selection.placements[1:] if p.profile.vcpus_per_node != primary.vcpus_per_node
     ]
     notes += [
-        f"回退到 {p.instance_type} 时每个副本占 {p.vcpus_per_node // p.replicas_per_node} vCPU，配额会更快用完"
+        f"回退到 {p.instance_type} 时每个副本占 {p.vcpus_per_node // p.replicas_per_node} vCPU，"
+        f"现有配额最多 {max_replicas_by_quota(p, available)} 个副本，"
+        f"跑满 {DEFAULT_MAX_REPLICAS} 个需要 {p.vcpus_for(DEFAULT_MAX_REPLICAS)} vCPU"
         for p in fallbacks
     ]
     if upper < 1:
@@ -256,7 +260,7 @@ def _standard_quota(gw: AwsGateway, advanced: Mapping[str, Any]) -> Checks:
 def _prices(
     gw: AwsGateway, offerings: Mapping[str, FrozenSet[str]]
 ) -> Tuple[Dict[str, Optional[float]], Checks]:
-    """查本 region 有货的所有 GPU profile 机型的价格（选现有 VPC 后主力机型可能变化）。"""
+    """查本 region 提供的所有 GPU profile 机型的价格（选现有 VPC 后主力机型可能变化）。"""
     offered = frozenset().union(*offerings.values()) if offerings else frozenset()
     types = [p.instance_type for p in PROFILES if p.instance_type in offered]
     if not types:
@@ -279,22 +283,24 @@ def _odcr(gw: AwsGateway, selection: Optional[AzSelection]) -> Checks:
         return ()
     detail = "；".join(
         f"{r.reservation_id} {r.instance_type} @ {r.zone_id}，剩余 {r.available_count} 台"
-        f"（{'open：可直接使用' if r.open_matching else 'targeted：需要按 ID 指定'}）"
+        f"（{'open：能否自动套用未验证' if r.open_matching else 'targeted：需要按 ID 指定'}）"
         for r in found
     )
-    return (Check(INFO, "发现可用的容量预留（ODCR），可以给常驻副本使用", detail),)
+    return (Check(INFO, "发现容量预留（ODCR）。当前版本的 Karpenter 不会主动使用它", detail),)
 
 
 def _observability(gw: AwsGateway) -> Tuple[str, Checks]:
     if not gw.service_available("grafana"):
-        return "cloudwatch", (Check(INFO, "本 region 没有 Amazon Managed Grafana → 可观测性使用 CloudWatch"),)
+        return "cloudwatch", (
+            Check(INFO, "本 region 没有 Amazon Managed Grafana → 可观测性使用 CloudWatch", _OBS_PENDING),
+        )
     count = gw.idc_instance_count()
     if count is None:
         return "cloudwatch", (
             Check(
                 WARN,
                 "无法判断是否启用了 IAM Identity Center（缺少 sso:ListInstances 权限）→ 可观测性使用 CloudWatch",
-                "之后可以用 qwenctl observability grafana 切换",
+                _OBS_PENDING,
             ),
         )
     if count == 0:
@@ -302,10 +308,10 @@ def _observability(gw: AwsGateway) -> Tuple[str, Checks]:
             Check(
                 INFO,
                 "未启用 IAM Identity Center → 可观测性使用 CloudWatch",
-                "之后可以用 qwenctl observability grafana 切换",
+                _OBS_PENDING,
             ),
         )
-    return "grafana", (Check(OK, "已启用 IAM Identity Center → 可观测性使用 Grafana（AMG）"),)
+    return "grafana", (Check(OK, "已启用 IAM Identity Center → 以后可以切到 Grafana", _OBS_PENDING),)
 
 
 def _bedrock(gw: AwsGateway) -> Tuple[bool, Checks]:

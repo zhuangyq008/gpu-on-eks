@@ -150,6 +150,10 @@ def serving_section() -> Dict[str, Any]:
     }
 
 
+# 会新增资源和费用的功能：旧配置里没有这一项时保持关闭，由客户自己打开
+_OPT_IN = {"observability": {"enabled": False}}
+
+
 def migrate_config(data: Mapping[str, Any]) -> Dict[str, Any]:
     """旧版本 qwenctl 保存的配置缺少后来新增的派生字段（不含客户输入）：补上默认值，不改客户的选择。"""
     from .advanced import DEFAULTS, deep_merge  # 避免循环导入
@@ -177,7 +181,7 @@ def migrate_config(data: Mapping[str, Any]) -> Dict[str, Any]:
         "serving": {**serving_section(), **dict(data.get("serving") or {})},
         "addons": data.get("addons") or addons_section(),
         # 新版本新增的高级配置项用默认值补上；客户已有的值优先
-        "advanced": deep_merge(DEFAULTS, data.get("advanced") or {}),
+        "advanced": deep_merge(deep_merge(DEFAULTS, _OPT_IN), data.get("advanced") or {}),
     }
 
 

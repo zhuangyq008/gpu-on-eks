@@ -1,6 +1,6 @@
 # 生产上线检查清单
 
-> 版本：v1.0 | 日期：2026-11-04 | 关联：[04 架构与使用手册](04-architecture-and-operations.md)、[05 测试报告](05-test-report.md)
+> 版本：v1.1 | 日期：2026-12-23 | 关联：[04 架构与使用手册](04-architecture-and-operations.md)、[05 测试报告](05-test-report.md)
 > 用法：上线前逐项确认。「状态」一列的含义：
 > - ✅ 已就绪：当前版本已经实现并验证；
 > - 🔧 可配置：已经支持，需要按客户情况打开或填写；
@@ -39,9 +39,9 @@
 | # | 项 | 状态 | 说明 |
 |---|---|---|---|
 | 3.1 | EKS 控制面日志（含审计） | ✅ | CloudWatch Logs，保留 30 天 |
-| 3.2 | 容器日志集中采集 | ⏳ | 计划用 CloudWatch Observability add-on（Fluent Bit）。目前 Pod 删掉后日志就没了 |
-| 3.3 | 指标和面板（Container Insights，含 GPU） | ⏳ | 计划中。目前只有集群内 Prometheus（保留 6 小时，给 KEDA 用） |
-| 3.4 | 告警 → SNS 邮箱 | ⏳ | 节点 / Pod 异常、GPU 回退生效、ICE、扩缩容失明、ALB 5xx、WAF 拦截突增。部署时已经收集了告警邮箱 |
+| 3.2 | 容器日志集中采集 | ✅ / 🔧 | vLLM 和平台组件默认采集。业务命名空间要在 `observability.extra_log_namespaces` 里列出 |
+| 3.3 | 指标和面板（含 GPU） | ✅ | 一个 CloudWatch 面板。没有启用 Container Insights，需要时客户可以自己装官方 add-on |
+| 3.4 | 告警 → SNS 邮箱 | ✅ / 👤 | 14 个告警。客户要确认订阅邮件，并按 SLA 调整延迟阈值。客户 ALB 的 5xx 和 WAF 拦截突增还没有告警 |
 | 3.5 | 威胁检测（GuardDuty EKS Protection / Runtime Monitoring） | 👤 建议开启 | 账号级服务，由客户的安全团队统一开启 |
 | 3.6 | 成本告警（AWS Budgets） | 👤 建议开启 | GPU 打满时成本较高。主力和回退同时打满时，成本是两者之和 |
 
@@ -50,9 +50,10 @@
 | # | 项 | 状态 | 说明 |
 |---|---|---|---|
 | 4.1 | 系统节点跨 2 个 AZ；Karpenter、CoreDNS、Load Balancer Controller 各 2 副本并有 PDB | ✅ | |
+| 4.1a | 应用和 GPU 的 AZ 放置 | 👤 | 默认分散在两个 AZ。想省跨 AZ 流量费时选 `prefer-gpu-az`，代价是单 AZ 故障影响更大（[04 §4.9](04-architecture-and-operations.md#49-az-放置分散还是应用和-gpu-放在一起)） |
 | 4.2 | vLLM、KEDA、Prometheus 的 PDB；GPU 节点到期的计划替换（`terminationGracePeriod`、低峰期滚动） | ⏳ | 目前节点 30 天到期强制替换，可能同时中断（[04 §4.2](04-architecture-and-operations.md#42-gpu-profile-和-nodepool)） |
-| 4.3 | GPU 容量保障（ODCR，并给 Karpenter 配置容量预留选择器） | ⏳ / 👤 | 马来西亚的 g7e 在测试期间一直 ICE。需要客户和 AWS 确认容量，我们补上 Karpenter 的配置 |
-| 4.4 | 主力 GPU 机型的选择 | 👤 | 马来西亚建议评估以 g6.12xlarge 为主（两个 AZ 都有货），g7e 作为补充。需要压测比较「每千张图成本」 |
+| 4.3 | GPU 容量保障（ODCR，并给 Karpenter 配置容量预留选择器） | ⏳ / 👤 | 马来西亚的 g7e 在测试期间一直 ICE；**2026-12-23 实测 g6.12xlarge 在两个 AZ 也都没货**，推理服务起不来。需要客户和 AWS 确认容量，我们补上 Karpenter 的配置 |
+| 4.4 | 主力 GPU 机型的选择 | 👤 | 马来西亚建议评估以 g6.12xlarge 为主（两个 AZ 都提供，但 12-23 实测都没货，需要先落实容量），g7e 作为补充。需要压测比较「每千张图成本」 |
 | 4.5 | 扩缩容阈值 `C_sla`（压测得出） | ⏳ | 目前是占位值。压测后写入 `advanced.scaling.c_sla` |
 | 4.6 | 回退所需的 G/VT 配额 | 👤 | 回退机型每副本 24 vCPU，打满时是主力的 3 倍（[04 §4.6](04-architecture-and-operations.md#46-配额和副本数上限)） |
 
@@ -65,3 +66,4 @@
 | 5.3 | `status` / `test` / `scale` / `destroy` 命令 | ⏳ | 临时做法见 [04 §5](04-architecture-and-operations.md#5-使用手册) |
 | 5.4 | 升级手册（EKS 版本、Karpenter、Bottlerocket、vLLM） | ⏳ | 交付包升级的注意事项见 [04 §5.7](04-architecture-and-operations.md#57-升级交付包的注意事项) |
 | 5.5 | 访问权限交接（运维人员换人） | 🔧 | 新的 IAM 角色加进 `compliance.extra_admin_role_arns`，再 `--update` |
+| 5.6 | 换成其他模型 | 🔧（推理未实测） | 改 `advanced.model` 后 `--update`，来源、限制和回滚见 [04 §5.9](04-architecture-and-operations.md#59-模型来源与换成其他模型)。先在非生产环境验证 |

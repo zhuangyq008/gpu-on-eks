@@ -8,7 +8,9 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Mapping, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
+
+from .placement import preferred_zone
 
 KARPENTER_API = "karpenter.sh/v1"
 NODECLASS_API = "karpenter.k8s.aws/v1"
@@ -18,6 +20,8 @@ GPU_TAINT = {"key": "nvidia.com/gpu", "value": "true", "effect": "NoSchedule"}
 GENERAL_INSTANCE_CATEGORIES = ["c", "m", "r"]
 MIN_INSTANCE_GENERATION = "5"  # 只用第 6 代及以后
 NODE_EXPIRE_AFTER = "720h"
+NEAR_GPU_POOL = "general-near-gpu"
+NEAR_GPU_WEIGHT = 10  # general 没有权重（0），新节点先从这个池开
 
 Manifest = Dict[str, Any]
 
@@ -80,7 +84,7 @@ def render(config: Mapping[str, Any], outputs: Mapping[str, str], bottlerocket: 
             {**base, "instanceStorePolicy": "RAID0", "userData": GPU_USER_DATA},
             data_volume={"volumeSize": "30Gi", "volumeType": "gp3"},
         ),
-        _general_nodepool(config["advanced"]["general_nodes"], zone_ids),
+        *_general_nodepools(config["advanced"]["general_nodes"], zone_ids, preferred_zone(config)),
     ]
     warm = config["advanced"]["scaling"]["warm_node_minutes"]
     max_replicas = config["gpu"]["maxReplicas"]
@@ -111,6 +115,23 @@ def _nodeclass(name: str, base: Mapping[str, Any], data_volume: Mapping[str, Any
 
 def _requirement(key: str, values: Sequence[str], operator: str = "In") -> Dict[str, Any]:
     return {"key": key, "operator": operator, "values": list(values)}
+
+
+def _general_nodepools(
+    general: Mapping[str, Any], zone_ids: Sequence[str], near_gpu: Optional[str]
+) -> List[Manifest]:
+    if near_gpu is None:
+        return [_general_nodepool(general, zone_ids)]
+    # 两个池各有完整的 vCPU 上限：首选 AZ 出故障时，另一个 AZ 要接得住全部应用。代价是合计上限变成 2 倍
+    near = _general_nodepool(general, [near_gpu])
+    return [
+        {
+            **near,
+            "metadata": {"name": NEAR_GPU_POOL},
+            "spec": {"weight": NEAR_GPU_WEIGHT, **near["spec"]},
+        },
+        _general_nodepool(general, zone_ids),
+    ]
 
 
 def _general_nodepool(general: Mapping[str, Any], zone_ids: Sequence[str]) -> Manifest:
