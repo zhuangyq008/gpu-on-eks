@@ -24,7 +24,8 @@ const PHASES = [
 
 export function createDashboard(scope: Construct, config: DeploymentConfig, groups: LogGroups): cw.Dashboard {
   const dashboard = new cw.Dashboard(scope, 'Dashboard', {
-    dashboardName: `${config.name}-inference`,
+    // 面板名在整个账号里唯一，不分 region：不带 region 的话，第二个 region 的同名部署会失败
+    dashboardName: `${config.name}-${config.region}-inference`,
     defaultInterval: cdk.Duration.hours(3),
   });
   dashboard.addWidgets(...overview(config));

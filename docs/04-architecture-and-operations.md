@@ -725,7 +725,7 @@ kubectl -n my-app get ingress web     # ADDRESS 一栏就是 ALB 的 DNS 名，�
 
 | 想知道什么 | 在哪里看 |
 |---|---|
-| **服务现在好不好、扩容卡在哪一层、延迟、GPU、成本** | CloudWatch 面板 `<name>-inference` |
+| **服务现在好不好、扩容卡在哪一层、延迟、GPU、成本** | CloudWatch 面板 `<name>-<region>-inference` |
 | **出问题了要通知我** | 14 个 CloudWatch 告警 → SNS 邮件（下表） |
 | **一次冷启动慢在哪一段** | 面板里的「最近的冷启动」，或日志组 `/inferctl/<name>/coldstart` |
 | vLLM 的日志（Pod 删掉后还在） | 日志组 `/inferctl/<name>/app` |
@@ -957,6 +957,6 @@ kubectl describe node <节点名> | sed -n '/Conditions/,/Addresses/p'
 | 推理命名空间 / Service | `qwen-vl` / `qwen-vl:8000` |
 | vLLM Deployment / ScaledObject | `vllm-<profile>` |
 | GPU NodePool | `gpu-<profile>`；通用节点池 `general`、`general-near-gpu`（同 AZ 模式） |
-| 可观测性 | 命名空间 `inferctl-observability`；日志组 `/inferctl/<name>/{app,platform,events,coldstart}`；面板 `<name>-inference`；告警 `<name>-<告警名>`；指标命名空间 `Inferctl` |
+| 可观测性 | 命名空间 `inferctl-observability`；日志组 `/inferctl/<name>/{app,platform,events,coldstart}`；面板 `<name>-<region>-inference`；告警 `<name>-<告警名>`；指标命名空间 `Inferctl` |
 | S3 前缀 | 权重 `models/<模型>/<revision 前 12 位>/`；编译缓存 `compile-cache/<profile>/<key>/` |
 | 本地目录 | `~/.inferctl/<name>/`；工具在 `~/.inferctl/bin/` |

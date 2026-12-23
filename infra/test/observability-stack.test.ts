@@ -64,6 +64,10 @@ describe('可观测性栈', () => {
     });
   });
 
+  test('面板名带 region：它在整个账号里唯一，两个 region 的同名部署不能冲突', () => {
+    template.hasResourceProperties('AWS::CloudWatch::Dashboard', { DashboardName: 'qwen-vl-ap-southeast-5-inference' });
+  });
+
   test('延迟阈值可以配置', () => {
     synth({ advanced: { observability: { e2e_p95_seconds: 4 } } }).hasResourceProperties('AWS::CloudWatch::Alarm', {
       AlarmName: 'qwen-vl-latency',

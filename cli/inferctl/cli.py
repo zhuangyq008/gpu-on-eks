@@ -436,7 +436,7 @@ def _print_done(con: Console, name: str, config: Mapping[str, Any]) -> None:
     )
     con.line("      持久卷：默认 StorageClass 是加密的 gp3；HPA 可以按 CPU / 内存扩缩容（metrics-server）")
     if config["advanced"]["observability"].get("enabled"):
-        con.line(f"      可观测性：CloudWatch 面板 {name}-inference，用法见 docs/04 §6")
+        con.line(f"      可观测性：CloudWatch 面板 {name}-{config['region']}-inference，用法见 docs/04 §6")
     if (config.get("addons") or {}).get("ingress", {}).get("enabled"):
         con.line(
             "      Web 应用入口：Ingress 用 ingressClassName: alb；公网 ALB 请挂 WAF（ARN 见上面的提示），"
